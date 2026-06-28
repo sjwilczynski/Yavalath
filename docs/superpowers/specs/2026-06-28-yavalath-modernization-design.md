@@ -1,7 +1,7 @@
 # Yavalath Modernization — Design Spec
 
 **Date:** 2026-06-28
-**Status:** Approved design, pre-implementation
+**Status:** Approved design, pre-implementation (rubber-duck reviewed; deployment + AI-difficulty decisions folded in)
 **Repo:** sjwilczynski/Yavalath
 
 ## 1. Background & Motivation
@@ -59,12 +59,14 @@ strong AI, with secure accounts and online multiplayer following shortly after.
 | UI styling | **Tailwind CSS v4** + **shadcn/ui** (as needed) | Tailwind for layout/chrome and warm theme tokens; shadcn for dialogs/dropdowns/toasts. Board stays bespoke SVG + CSS keyframes. |
 | Component workshop & UI tests | **Storybook** + Storybook **Vitest addon** | Stories double as interaction + a11y tests in a real browser. |
 | Play modes | Local-first (vs-AI + pass-and-play), then online | Portfolio link must "just work"; local needs no backend. |
-| AI | Custom **minimax + alpha-beta + Yavalath heuristic**, in a **Web Worker** | Strong play, great to explain; Worker keeps UI responsive. |
+| AI | Custom **iterative-deepening minimax + alpha-beta + Zobrist transposition table + Yavalath heuristic**, in a **Web Worker** | Strong play under a time budget, great to explain. Plain depth-fixed minimax can't reach useful depth at Yavalath's ~61 branching factor, so AI is treated as a real **performance-engineering** task (move ordering, TT, compact board rep), not a toy. |
+| AI difficulty | **3 levels — Casual / Skilled / Expert** — defined by a multi-axis config (time budget, depth cap, transposition table, blunder rate), all above a shared **competence floor** | Difficulty is depth + time + heuristic richness + controlled randomness, not depth alone. The floor (never self-3, always take an immediate winning 4) stops any level feeling *broken*. |
+| Ruleset / swap rule | **No swap (pie) rule initially**, but modelled behind a `ruleset` constant in the engine | Keeps first-move-advantage handling explicit and simple; the constant leaves room for a swap variant later without an engine rewrite. |
 | Game rules library | **Write our own** pure-TS `@yavalath/engine` | Game is simple (~200–300 lines). boardgame.io is effectively abandoned (TS 3.x, last feature work ~2022). Owning it is a stronger signal and less code. |
 | Hex math | Own ~50-line module (Red Blob Games axial coords) | Fixed 61-cell board; avoids the stale `honeycomb-grid` dependency. |
 | Backend (Phase 2) | **Convex + Clerk** | Free tier never sleeps (portfolio always live); reactive mutation/query model is ideal for turn-based (a move = a mutation, both clients re-render automatically — no socket code). Clerk for production-grade auth (Convex Auth still beta). |
 | Auth | **Clerk** (no plaintext passwords) | Secure from day one; free 10k MAU. |
-| Deployment | Static host (Vercel/Netlify/Pages) for the app; Convex managed cloud for backend | $0 at portfolio scale, always-on. |
+| Deployment | **Cloudflare Pages** (frontend static host) + **Convex** managed cloud (backend) | All free at portfolio scale, always-on, **unlimited bandwidth**, commercial-OK. Host is Convex-agnostic: integration is just a `VITE_CONVEX_URL` env var plus an optional `convex deploy` build step — no lock-in to a specific host. |
 
 ### Engines/libraries considered and rejected
 - **boardgame.io** (core or server): abandoned; for a phase-less 2-player game it
@@ -113,15 +115,45 @@ graph TD
 
 - **`@yavalath/engine`** — The single source of truth for rules.
   - Board representation, coordinate system (axial), neighbour/line helpers.
-  - `createGame()`, `getLegalMoves(state)`, `applyMove(state, cell)`,
+  - `createGame(ruleset?)`, `getLegalMoves(state)`, `applyMove(state, cell)`,
     `getStatus(state)` → `in_progress | win | loss | draw` with the winning line.
-  - Pure, deterministic, serializable, zero dependencies, zero I/O.
-  - **Used identically client-side (AI) and server-side (Convex).**
+  - A `ruleset` constant carries variant flags (e.g. `swapRule: false`) so future
+    variants don't require an engine rewrite.
+  - Pure, deterministic, serializable, **zero dependencies**, zero I/O.
+  - **Convex-runtime safe by construction:** ESM only, no `Date`/`Math.random`/
+    Node built-ins/dynamic imports; an explicit package `exports` map. This lets
+    the *same* package be bundled by Vite (client AI) and esbuild (Convex) — proven
+    by an early smoke test (see PR1).
+  - **Performance-aware shape:** static board data (cells, neighbours, all
+    win-line segments) is precomputed once; provides a cheap `apply`/`unapply`
+    (or fast clone) so the AI can explore thousands of nodes without per-move
+    allocation churn. Public API stays immutable/serializable; the fast path is an
+    internal detail.
 - **`@yavalath/ai`** — Opponent logic. Depends only on `@yavalath/engine`.
-  - Minimax with alpha-beta pruning; Yavalath heuristic (threats: own near-4s,
-    forced-3 traps, blocking opponent 4s, avoiding self-3).
-  - Difficulty = search depth / heuristic richness (e.g. Easy/Medium/Hard).
-  - Exposes a simple `chooseMove(state, difficulty)`; runs in a Web Worker.
+  - **Iterative-deepening** minimax with alpha-beta pruning under a **time budget**
+    (not a fixed depth): search depth 1, 2, 3… until the budget expires, returning
+    the best move from the deepest completed iteration.
+  - **Move ordering** (the biggest pruning win): immediate winning 4s → blocks of
+    opponent 4s → self-3 avoidance → threat-creating moves → centre-ward bias.
+  - **Zobrist transposition table** to reuse evaluations of repeated positions.
+  - **Yavalath heuristic:** own near-4 threats, forced-3 traps, blocking opponent
+    4s, never walking into a self-3, tempo/centre control.
+  - **Difficulty model** — a config the search reads, with a shared *competence
+    floor* (every level: never self-3 unless it makes 4; always take an immediate
+    winning 4):
+    - `Casual` — depth ≈ 2, ~150 ms, no TT, **blunderRate ≈ 0.35** (sometimes
+      plays a legal non-best move on purpose; blocking not guaranteed). Beatable
+      by a beginner.
+    - `Skilled` — depth ≈ 4, ~500 ms, TT on, blunderRate ≈ 0.05; always blocks an
+      immediate opponent win, sees short tactics.
+    - `Expert` — depth ≈ 6–8 via iterative deepening, ~1200 ms, TT on,
+      blunderRate = 0; finds forced-win traps within the horizon.
+  - Exposes `chooseMove(state, difficulty) → { move, stats }` where `stats`
+    (depth reached, nodes, elapsed) powers a dev-only "under the hood" panel.
+  - Runs in a **Web Worker** behind a small protocol: each request carries a
+    `{ requestId, gameId, ply }`; the worker is **terminable/cancellable** and the
+    UI **ignores stale results** (wrong requestId/ply) when difficulty changes or a
+    new game starts mid-think.
 - **`apps/web`** — Presentation + interaction.
   - SVG board rendering, Warm Tabletop theme, beveled hex-tile pieces.
   - Pure-CSS animations; `prefers-reduced-motion` aware.
@@ -151,55 +183,94 @@ graph TD
 - **Chrome:** Tailwind + shadcn for header, controls, turn indicator, dialogs
   (new game, difficulty, results), toasts.
 
-## 6. Delivery Plan (one PR per phase)
+## 6. Delivery Plan (small vertical milestones)
 
-### PR1 — Foundation + engine
+Each milestone is independently shippable and CI-green. Larger phases are split so
+no single PR is a big-bang merge.
+
+### PR1 — Foundation + engine + toolchain de-risk
 - Archive existing code to a `v1-legacy` branch; reset `master`/working branch to
   the new structure.
 - Monorepo scaffolding: Bun workspaces, TypeScript (strict), Vitest, ESLint,
-  Prettier, GitHub Actions CI (typecheck + lint + test).
+  Prettier, GitHub Actions CI (typecheck + lint + test) — proves **Bun + Vitest in
+  CI** works end to end.
 - Implement and **fully unit-test `@yavalath/engine`**: board, legal moves, the
   subtle "exactly-3 loses but 4 wins (even if a 4 also contains a 3)" rule,
-  draw on full board, winning-line reporting.
-- No UI yet. Exit criteria: `bun run ci` green; engine coverage high.
+  draw on full board, winning-line reporting, `ruleset` (`swapRule: false`).
+- **Convex-imports-engine smoke test (early de-risk):** a throwaway Convex function
+  that imports `@yavalath/engine` and runs `applyMove`, deployed once, to prove the
+  zero-dep ESM package bundles cleanly in Convex's runtime *before* the UI exists.
+- No app UI yet. Exit criteria: `bun run ci` green; engine coverage high; Convex
+  smoke deploy succeeds.
 
-### PR2 — Local game, polished (the live portfolio link)
+### PR2a — App shell + board render (static)
 - React 19 + Vite app; Tailwind v4 theme (Warm Tabletop tokens); shadcn baseline.
-- SVG board + axial hex module; beveled hex-tile pieces; all CSS animations;
-  responsive; reduced-motion support.
-- **Pass-and-play** hot-seat mode; turn indicator; new-game/restart; results.
-- Storybook for board + key components, with Vitest-addon interaction + a11y
-  tests.
-- Deploy as a **static site**. Exit criteria: playable, animated, deployed,
-  CI green, Storybook tests pass.
+- SVG board + axial hex module; beveled hex-tile pieces (static, no animation yet);
+  responsive layout.
+- Storybook set up with the **Vitest addon**; first board story renders the real
+  61-cell board. Exit criteria: board renders, Storybook test green in CI.
+
+### PR2b — Local pass-and-play + polish
+- Wire the engine to **pass-and-play** hot-seat mode: turn indicator, legal-move
+  affordances, new-game/restart, results dialog.
+- All CSS animations (stone pop, last-move bob + ring pulse, winning-line
+  highlight); `prefers-reduced-motion` support.
+- **`localStorage` persistence** (resume an in-progress local game) and **undo** of
+  the last move — cheap to add locally, real UX value.
+- Interaction + a11y tests via the Storybook Vitest addon.
+- Deploy to **Cloudflare Pages** as the live portfolio link. Exit criteria:
+  playable, animated, deployed, CI + Storybook tests green.
 
 ### PR3 — AI opponent
-- `@yavalath/ai`: minimax + alpha-beta + heuristic; difficulty levels; unit tests
-  (never plays into a forced loss; blocks opponent 4s; takes winning 4s).
-- Run AI in a **Web Worker**; difficulty picker UI; vs-AI mode.
+- `@yavalath/ai`: iterative-deepening minimax + alpha-beta + Zobrist TT + move
+  ordering + heuristic; the 3 difficulty configs + shared competence floor.
+- AI unit tests: never plays into a self-3, always takes a winning 4, Skilled/Expert
+  block an opponent's immediate win, Expert solves known forced-win positions,
+  Expert beats Casual in self-play, and a **performance benchmark** asserting Expert
+  returns within its time budget.
+- Run AI in a **Web Worker** with the requestId/gameId/ply cancellation protocol;
+  difficulty picker UI; "AI thinking…" state; vs-AI mode.
+- **AI explainability:** difficulty labels/descriptions in the UI, and a dev-only
+  panel showing depth reached / nodes / elapsed (portfolio "look under the hood").
 - Local stats (win/loss vs AI) in `localStorage`.
-- Exit criteria: smooth vs-AI play, UI never blocks, AI tests green.
+- Exit criteria: smooth vs-AI play, UI never blocks, AI + perf tests green.
 
-### PR4 — Backend: accounts + online
-- Convex project + schema (`games`, `matchHistory`); move mutation reuses
-  `@yavalath/engine`.
-- Clerk auth; gate mutations by identity; play instantly as guest, sign in to
-  persist.
-- Online realtime rooms via reactive queries; shareable **room codes**;
-  reconnection handling; persisted match history + stats.
-- Deploy. Exit criteria: two browsers can play online; stats persist; auth secure.
+### PR4a — Convex backend foundation (single-player-of-record)
+- Convex project + schema (`games`, `matchHistory`); a **move mutation** that calls
+  `@yavalath/engine` to validate and advance authoritative state; **double-submit /
+  out-of-turn moves rejected**. One browser drives a game persisted in Convex.
+
+### PR4b — Online rooms (two browsers play)
+- Shareable **room codes**; join flow; both clients re-render via reactive
+  `useQuery`. Two browsers complete a game online.
+
+### PR4c — Auth + guest→signed-in
+- **Clerk** auth; gate mutations by identity; play instantly as a guest, sign in to
+  persist; defined guest→signed-in identity transition.
+
+### PR4d — Resilience + persistence polish
+- Turn timeouts, disconnect/reconnection handling, abandoned-game cleanup, rematch,
+  persisted match history + stats (see §10 Online Play Semantics).
+- Deploy. Exit criteria: two browsers can play online; stats persist; auth secure;
+  resilience cases handled.
 
 ## 7. Testing Strategy
 
 - **Engine & AI** (pure): the bulk of automated tests live here.
   - Engine: legal moves, win (≥4), loss (exactly 3), the 3-vs-4 edge case, draw,
-    winning-line correctness, immutability/serializability.
-  - AI: forced-win takes, forced-loss avoidance, opponent-4 blocking, determinism
-    given a seed/depth.
+    winning-line correctness, immutability/serializability, `apply`/`unapply`
+    round-trips, `ruleset` flags.
+  - AI: competence floor (no self-3, always take winning 4), opponent-4 blocking
+    (Skilled/Expert), forced-win solving (Expert), Expert-beats-Casual self-play,
+    determinism given a fixed seed + budget, and a **time-budget performance
+    benchmark**.
+- **Engine portability:** the PR1 Convex import smoke test guards against a Node-ism
+  or bundler regression sneaking into the engine.
 - **UI**: Storybook stories as the source of truth; interaction + accessibility
   tests via the Storybook **Vitest addon** (runs in a real browser).
 - **CI**: GitHub Actions runs typecheck + lint + Vitest (unit + Storybook) on
-  every PR. Phase 2 adds basic Convex function tests where practical.
+  every PR — validated from PR1. Phase 2 adds basic Convex function tests where
+  practical (move validation, out-of-turn rejection).
 
 ## 8. Quality, Security & Accessibility
 
@@ -207,7 +278,7 @@ graph TD
 - **No plaintext passwords** — auth via Clerk (the original stored passwords in
   plaintext; this is explicitly fixed).
 - Authoritative server validation in Phase 2 (moves validated by the engine
-  inside Convex mutations; clients cannot forge state).
+  inside Convex mutations; clients cannot forge state or move out of turn).
 - Accessibility: full keyboard play, ARIA roles/labels on the board and controls,
   visible focus, `prefers-reduced-motion` support, sufficient colour contrast.
 - A real README with animated GIFs and a short architecture note.
@@ -216,13 +287,34 @@ graph TD
 
 | Risk | Mitigation |
 |---|---|
-| AI too slow / blocks UI | Web Worker; alpha-beta pruning; cap depth per difficulty; iterative deepening if needed. |
-| Bun + Storybook/Convex rough edges | Keep Vitest for tests; use `bunx` for Convex; validate toolchain in PR1. |
+| AI too weak/slow to be impressive | Treated as real perf work: iterative deepening + time budget, move ordering, Zobrist TT, compact `apply`/`unapply`; perf benchmark in CI; difficulty is multi-axis, not depth-only. |
+| AI blocks UI / stale results on difficulty change | Web Worker with requestId/gameId/ply protocol; terminable worker; ignore stale results. |
+| Engine won't bundle in Convex runtime | Zero-dep ESM, no Node/`Date`/random/dynamic imports, explicit `exports`; **proven by the PR1 Convex smoke test** before the UI exists. |
+| Bun + Storybook/Convex rough edges | Keep Vitest for tests; use `bunx` for Convex; validate the full toolchain (incl. Bun+Vitest in CI) in PR1. |
 | Convex vendor lock-in | Game logic stays portable pure TS in `@yavalath/engine`; only the thin transport layer is Convex-specific; self-host escape exists. |
+| Online play edge cases (disconnect, double-submit, abandonment) | Explicit Online Play Semantics (§10); out-of-turn/double-submit rejected at the mutation; timeouts + cleanup defined. |
 | Tailwind v4 / shadcn / React 19 compat | Pin known-good versions in PR1; shadcn supports React 19 + Tailwind v4. |
 | Rules subtlety (3-loses/4-wins) | Encoded as explicit, well-named tests before implementation. |
 
-## 10. Future Work (out of scope now)
+## 10. Online Play Semantics (Phase 2)
+
+Defined up front so PR4 milestones have clear targets:
+
+- **Turn enforcement:** the move mutation rejects moves that are out of turn, on an
+  occupied cell, or in a finished game. A **double-submit** of the same move is
+  idempotent/rejected (guard on expected ply).
+- **Turn timeout:** an optional per-move timer; on expiry the game is marked
+  abandoned/forfeited (configurable, off by default for casual rooms).
+- **Disconnect / reconnection:** state lives in Convex, so a returning client simply
+  re-subscribes and resumes; presence is derived, not authoritative.
+- **Guest → signed-in transition:** a guest gets a stable anonymous id; on sign-in
+  with Clerk, in-progress/recent results are associated with the new identity.
+- **Abandoned-game cleanup:** rooms with no activity past a TTL are cleaned up (cron)
+  so the DB and room-code space don't fill with dead games.
+- **Rematch:** a finished game can spawn a new game in the same room with colours
+  swapped, without a new room code.
+
+## 11. Future Work (out of scope now)
 - ELO/rankings and matchmaking.
 - Spectator mode and shareable replays (the engine's move log enables this).
 - Additional AI strategies (e.g. MCTS) as an alternate "personality".
