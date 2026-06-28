@@ -1,0 +1,24 @@
+# Cloudflare Pages deployment for the Yavalath web app.
+#
+# This file documents the Pages project settings. The actual deploy needs your
+# own Cloudflare account; see the README "Deploy" section. Two ways to deploy:
+#
+# 1) Cloudflare dashboard (Git integration) — recommended:
+#      Framework preset:   None
+#      Build command:      bun install && bunx vite build
+#      Build output dir:   apps/web/dist
+#      Root directory:     /            (repo root; monorepo build)
+#      Node/Bun:           Pages auto-detects Bun from bun.lock
+#
+# 2) Wrangler (direct upload) from the repo root, after a local build:
+#      bun run --filter @yavalath/web build
+#      bunx wrangler pages deploy apps/web/dist --project-name yavalath
+#
+# SPA routing is handled by apps/web/public/_redirects ("/* /index.html 200"),
+# which Vite copies into dist/.
+#
+# Environment variables (none required yet):
+#   VITE_CONVEX_URL   — set in PR4 once the Convex backend exists. Unused today.
+
+name = "yavalath"
+pages_build_output_dir = "apps/web/dist"
