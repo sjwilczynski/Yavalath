@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, beforeEach } from "vitest";
 import App from "./App";
@@ -43,4 +43,90 @@ describe("App", () => {
       container.querySelectorAll('[data-testid="hex-piece"]'),
     ).toHaveLength(2);
   });
+
+  it("Undo button is disabled at game start and enabled after a move", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const undoBtn = screen.getByRole("button", { name: /undo/i });
+    expect(undoBtn).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Place stone at 0,0" }));
+    expect(undoBtn).not.toBeDisabled();
+  });
+
+  // ── Task 9: integration tests ──────────────────────────────────────────────
+
+  it("plays a short game to a loss and ResultsDialog shows the loser; Play again resets the board", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<App />);
+
+    // Drive P0 (Green) into a 3-in-a-row loss
+    await user.click(screen.getByRole("button", { name: "Place stone at 0,0" })); // P0
+    await user.click(screen.getByRole("button", { name: "Place stone at 0,2" })); // P1
+    await user.click(screen.getByRole("button", { name: "Place stone at 1,0" })); // P0
+    await user.click(screen.getByRole("button", { name: "Place stone at 1,2" })); // P1
+    await user.click(screen.getByRole("button", { name: "Place stone at 2,0" })); // P0 → loss
+
+    // Dialog shows the loser
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByText(/green loses/i)).toBeInTheDocument();
+
+    // Click "Play again" → dialog closes, board resets
+    await user.click(within(dialog).getByRole("button", { name: /play again/i }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(container.querySelectorAll('[data-testid="hex-piece"]')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-testid="hex-cell"]')).toHaveLength(61);
+  });
+
+  it("undo mid-game removes the last stone and restores the turn", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<App />);
+
+    // P0 plays
+    await user.click(screen.getByRole("button", { name: "Place stone at 0,0" }));
+    expect(screen.getByText(/orange'?s turn/i)).toBeInTheDocument();
+    expect(container.querySelectorAll('[data-testid="hex-piece"]')).toHaveLength(1);
+
+    // Undo
+    await user.click(screen.getByRole("button", { name: /undo/i }));
+
+    // Board reverts
+    expect(screen.getByText(/green'?s turn/i)).toBeInTheDocument();
+    expect(container.querySelectorAll('[data-testid="hex-piece"]')).toHaveLength(0);
+  });
+
+  it("keyboard: pressing Enter on a focused legal cell places a stone", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<App />);
+
+    const cell = screen.getByRole("button", { name: "Place stone at 0,0" });
+    cell.focus();
+    await user.keyboard("{Enter}");
+
+    expect(container.querySelectorAll('[data-testid="hex-piece"]')).toHaveLength(1);
+    expect(screen.getByText(/orange'?s turn/i)).toBeInTheDocument();
+  });
+
+  it("persistence: unmount and remount resumes the board; restart clears it", async () => {
+    const user = userEvent.setup();
+    const { unmount, container } = render(<App />);
+
+    // Play 2 moves
+    await user.click(screen.getByRole("button", { name: "Place stone at 0,0" }));
+    await user.click(screen.getByRole("button", { name: "Place stone at 1,1" }));
+    expect(container.querySelectorAll('[data-testid="hex-piece"]')).toHaveLength(2);
+
+    unmount();
+
+    // Remount — localStorage should resume the game
+    const { container: container2 } = render(<App />);
+    expect(container2.querySelectorAll('[data-testid="hex-piece"]')).toHaveLength(2);
+
+    // Restart clears the board
+    await user.click(screen.getByRole("button", { name: /new game/i }));
+    expect(container2.querySelectorAll('[data-testid="hex-piece"]')).toHaveLength(0);
+  });
 });
+
