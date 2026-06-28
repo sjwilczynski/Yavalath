@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Board from "./board/Board";
 import { useLocalGame } from "./game/useLocalGame";
 import { useVsAiGame } from "./game/useVsAiGame";
@@ -9,6 +9,22 @@ import OpponentPicker from "./ui/OpponentPicker";
 import DifficultyPicker from "./ui/DifficultyPicker";
 import AiInsightPanel from "./ui/AiInsightPanel";
 import type { Difficulty } from "@yavalath/ai";
+import { isOnlineEnabled as detectOnlineEnabled } from "./online/convexClient";
+import {
+  useConvexOnlineBackend,
+  useOnlineGame,
+} from "./online/useOnlineGame";
+import type { OnlineBackend } from "./online/useOnlineGame";
+import RoomPanel from "./online/RoomPanel";
+
+type Opponent = "human" | "ai" | "online";
+
+export interface AppProps {
+  readonly onlineEnabled?: boolean;
+  readonly onlineBackend?: OnlineBackend;
+  readonly initialOpponent?: Opponent;
+  readonly initialRoomCode?: string | null;
+}
 
 function HumanGame() {
   const { state, lastMove, play, undo, restart, canUndo } = useLocalGame();
@@ -71,9 +87,61 @@ function AiGame({ difficulty }: { difficulty: Difficulty }) {
   );
 }
 
-export default function App() {
-  const [opponent, setOpponent] = useState<"human" | "ai">("human");
+function OnlineGameView({
+  backend,
+  initialRoomCode,
+}: {
+  readonly backend: OnlineBackend;
+  readonly initialRoomCode: string | null;
+}) {
+  const game = useOnlineGame(backend);
+  const isInteractive = game.isMyTurn && game.match?.status.kind === "in_progress";
+
+  return (
+    <>
+      <RoomPanel game={game} initialRoomCode={initialRoomCode} />
+      {game.match !== null ? (
+        <>
+          <TurnIndicator state={game.match.game} />
+          <ResultsDialog status={game.match.status} onRestart={game.rematch} />
+          <div className="w-full aspect-square bg-table rounded-xl flex items-center justify-center">
+            <Board
+              state={game.match.game}
+              lastMove={game.lastMove}
+              onSelect={isInteractive ? game.sendMove : undefined}
+            />
+          </div>
+        </>
+      ) : (
+        <p className="text-cell-edge text-sm">Create or join a room to start online play.</p>
+      )}
+    </>
+  );
+}
+
+function OnlineGameReal({ initialRoomCode }: { readonly initialRoomCode: string | null }) {
+  const backend = useConvexOnlineBackend();
+  return <OnlineGameView backend={backend} initialRoomCode={initialRoomCode} />;
+}
+
+function readRoomCodeFromUrl(): string | null {
+  return new URLSearchParams(window.location.search).get("room");
+}
+
+export default function App({
+  onlineEnabled = detectOnlineEnabled(),
+  onlineBackend,
+  initialOpponent = "human",
+  initialRoomCode,
+}: AppProps = {}) {
+  const [opponent, setOpponent] = useState<Opponent>(
+    onlineEnabled ? initialOpponent : "human",
+  );
   const [difficulty, setDifficulty] = useState<Difficulty>("skilled");
+  const urlRoomCode = useMemo(
+    () => initialRoomCode ?? readRoomCodeFromUrl(),
+    [initialRoomCode],
+  );
 
   return (
     <div className="min-h-screen bg-table flex items-center justify-center p-6">
@@ -88,19 +156,26 @@ export default function App() {
         </header>
 
         <div className="flex flex-col items-center gap-4 w-full">
-          <OpponentPicker value={opponent} onChange={setOpponent} />
+          <OpponentPicker
+            value={opponent}
+            onChange={setOpponent}
+            showOnline={onlineEnabled}
+          />
           {opponent === "ai" && (
             <DifficultyPicker value={difficulty} onChange={setDifficulty} />
           )}
         </div>
 
-        {opponent === "human" ? (
+        {opponent === "human" || (opponent === "online" && !onlineEnabled) ? (
           <HumanGame />
-        ) : (
+        ) : opponent === "ai" ? (
           <AiGame difficulty={difficulty} />
+        ) : onlineBackend !== undefined ? (
+          <OnlineGameView backend={onlineBackend} initialRoomCode={urlRoomCode} />
+        ) : (
+          <OnlineGameReal initialRoomCode={urlRoomCode} />
         )}
       </div>
     </div>
   );
 }
-
