@@ -1,4 +1,5 @@
 const GUEST_ID_KEY = "yavalath:guestId:v1";
+let fallbackGuestId: string | null = null;
 
 export interface GuestAssociation {
   readonly guestId: string;
@@ -34,7 +35,8 @@ export function getGuestId(): string {
     const stored = localStorage.getItem(GUEST_ID_KEY);
     if (stored !== null && stored.trim().length > 0) return stored;
   } catch {
-    return newGuestId();
+    fallbackGuestId ??= newGuestId();
+    return fallbackGuestId;
   }
 
   const guestId = newGuestId();

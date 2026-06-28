@@ -12,6 +12,11 @@ Unauthenticated clients must pass a stable `guestId` to Convex functions. When C
 auth is configured, `ctx.auth.getUserIdentity()` takes precedence and maps the caller
 to their authenticated Convex token identifier.
 
+Guest mode is casual and unverified. Treat the guest id as a bearer credential: anyone
+who obtains it can act as that guest. For real identity assurance, configure Clerk.
+Guest history association trusts possession of the local bearer guest id when migrating
+recent `matchHistory` rows to a signed-in account.
+
 Manual setup once credentials exist:
 
 1. `export PATH="$HOME/.bun/bin:$PATH" && cd apps/web && bunx convex dev`

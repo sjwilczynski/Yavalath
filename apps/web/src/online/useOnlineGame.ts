@@ -1,18 +1,17 @@
 import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import type { Axial, Status } from "@yavalath/engine";
-import type { Match, Seat } from "@yavalath/match";
-import { deserializeMatch } from "../../convex/matchSerialization";
-import type { SerializedMatch } from "../../convex/matchSerialization";
+import type { Seat } from "@yavalath/match";
+import { deserializeRoomDto } from "../../convex/matchSerialization";
+import type { RedactedMatch, RoomDto, RoomStateDto } from "../../convex/matchSerialization";
 import { api } from "../../convex/_generated/api";
 import { getGuestId } from "./identity";
-
-const OPEN_SEAT_USER_ID = "__open__";
 
 export type ConnectionState = "idle" | "loading" | "connected" | "error";
 
 export interface RoomStateSnapshot {
-  readonly match: SerializedMatch | null;
+  readonly roomDto: RoomDto | null;
+  readonly mySeat: Seat | null;
   readonly connectionState: ConnectionState;
 }
 
@@ -32,12 +31,12 @@ export interface OnlineBackend {
   useRoomState(roomCode: string | null): RoomStateSnapshot;
   createRoom(): Promise<RoomSeat>;
   joinRoom(roomCode: string): Promise<RoomSeat>;
-  makeMove(command: OnlineMoveCommand): Promise<SerializedMatch>;
-  rematch(roomCode: string): Promise<SerializedMatch>;
+  makeMove(command: OnlineMoveCommand): Promise<RoomStateDto>;
+  rematch(roomCode: string): Promise<RoomStateDto>;
 }
 
 export interface OnlineGame {
-  readonly match: Match | null;
+  readonly match: RedactedMatch | null;
   readonly mySeat: Seat | null;
   readonly isMyTurn: boolean;
   readonly roomCode: string | null;
@@ -56,10 +55,6 @@ function normalizeRoomCode(roomCode: string): string {
   return roomCode.trim().toUpperCase();
 }
 
-function isOpenSeat(userId: string): boolean {
-  return userId === OPEN_SEAT_USER_ID;
-}
-
 function errorMessage(error: unknown): string {
   const data = (error as { readonly data?: unknown }).data;
   if (typeof data === "object" && data !== null) {
@@ -75,20 +70,19 @@ function errorMessage(error: unknown): string {
 
 export function useOnlineGame(backend: OnlineBackend): OnlineGame {
   const [roomCode, setRoomCode] = useState<string | null>(null);
-  const [mySeat, setMySeat] = useState<Seat | null>(null);
   const [error, setError] = useState<string | null>(null);
   const snapshot = backend.useRoomState(roomCode);
 
   const match = useMemo(
-    () => (snapshot.match === null ? null : deserializeMatch(snapshot.match)),
-    [snapshot.match],
+    () => (snapshot.roomDto === null ? null : deserializeRoomDto(snapshot.roomDto)),
+    [snapshot.roomDto],
   );
+  const mySeat = snapshot.mySeat;
   const lastMove =
     match !== null && match.moves.length > 0
       ? match.moves[match.moves.length - 1]?.move
       : undefined;
-  const waitingForOpponent =
-    match !== null && isOpenSeat(match.seats.b.userId);
+  const waitingForOpponent = match !== null && !match.seats.b.occupied;
   const isMyTurn =
     match !== null &&
     mySeat !== null &&
@@ -101,7 +95,6 @@ export function useOnlineGame(backend: OnlineBackend): OnlineGame {
       setError(null);
       const result = await backend.createRoom();
       setRoomCode(normalizeRoomCode(result.roomCode));
-      setMySeat(result.seat);
     } catch (caught) {
       setError(errorMessage(caught));
     }
@@ -114,7 +107,6 @@ export function useOnlineGame(backend: OnlineBackend): OnlineGame {
         const normalized = normalizeRoomCode(code);
         const result = await backend.joinRoom(normalized);
         setRoomCode(normalizeRoomCode(result.roomCode));
-        setMySeat(result.seat);
       } catch (caught) {
         setError(errorMessage(caught));
       }
@@ -171,13 +163,18 @@ export function useOnlineGame(backend: OnlineBackend): OnlineGame {
 }
 
 function useConvexRoomState(roomCode: string | null): RoomStateSnapshot {
-  const match = useQuery(
+  const result = useQuery(
     api.rooms.roomState,
-    roomCode === null ? "skip" : { roomCode },
-  ) as SerializedMatch | null | undefined;
-  if (roomCode === null) return { match: null, connectionState: "idle" };
-  if (match === undefined) return { match: null, connectionState: "loading" };
-  return { match, connectionState: "connected" };
+    roomCode === null ? "skip" : { roomCode, guestId: getGuestId() },
+  ) as RoomStateDto | null | undefined;
+  if (roomCode === null) return { roomDto: null, mySeat: null, connectionState: "idle" };
+  if (result === undefined) return { roomDto: null, mySeat: null, connectionState: "loading" };
+  if (result === null) return { roomDto: null, mySeat: null, connectionState: "connected" };
+  return {
+    roomDto: result.roomDto,
+    mySeat: result.mySeat,
+    connectionState: "connected",
+  };
 }
 
 export function useConvexOnlineBackend(): OnlineBackend {
@@ -203,12 +200,12 @@ export function useConvexOnlineBackend(): OnlineBackend {
           seat: command.seat,
           move: command.move,
           expectedPly: command.expectedPly,
-        })) as SerializedMatch,
+        })) as RoomStateDto,
       rematch: async (roomCode: string) =>
         (await rematchMutation({
           roomCode,
           guestId: getGuestId(),
-        })) as SerializedMatch,
+        })) as RoomStateDto,
     }),
     [createRoomMutation, joinRoomMutation, makeMoveMutation, rematchMutation],
   );

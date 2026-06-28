@@ -1,7 +1,7 @@
 import { cronJobs } from "convex/server";
 import { v } from "convex/values";
 import { isAbandoned } from "@yavalath/match";
-import { api } from "./_generated/api";
+import { internal } from "./_generated/api";
 import { internalMutation } from "./_generated/server";
 import { deserializeMatch } from "./matchSerialization";
 import type { SerializedMatch } from "./matchSerialization";
@@ -31,6 +31,11 @@ export const cleanupAbandonedRooms = internalMutation({
 });
 
 const crons = cronJobs();
-crons.interval("cleanup abandoned Yavalath rooms", { minutes: 15 }, api.crons.cleanupAbandonedRooms, {});
+crons.interval(
+  "cleanup abandoned Yavalath rooms",
+  { minutes: 15 },
+  internal.crons.cleanupAbandonedRooms,
+  {},
+);
 
 export default crons;

@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { applyMoveCommand, createMatch } from "@yavalath/match";
 import type { Match, Seat } from "@yavalath/match";
 import { serializeMatch } from "../../convex/matchSerialization";
-import type { SerializedMatch } from "../../convex/matchSerialization";
+import type { RoomDto, RoomStateDto } from "../../convex/matchSerialization";
 import { useOnlineGame } from "./useOnlineGame";
 import type { OnlineBackend, RoomStateSnapshot } from "./useOnlineGame";
 
@@ -22,8 +22,27 @@ function makeMatch(seatB = "user:b"): Match {
   });
 }
 
-function serialize(match: Match): SerializedMatch {
-  return serializeMatch(match);
+function roomDto(match: Match): RoomDto {
+  const serialized = serializeMatch(match);
+  return {
+    ...serialized,
+    seats: {
+      a: {
+        seat: "a",
+        player: serialized.seats.a.player,
+        occupied: serialized.seats.a.userId !== OPEN_SEAT,
+      },
+      b: {
+        seat: "b",
+        player: serialized.seats.b.player,
+        occupied: serialized.seats.b.userId !== OPEN_SEAT,
+      },
+    },
+  };
+}
+
+function roomStateDto(match: Match, mySeat: Seat): RoomStateDto {
+  return { roomDto: roomDto(match), mySeat };
 }
 
 interface StubBackend extends OnlineBackend {
@@ -31,22 +50,33 @@ interface StubBackend extends OnlineBackend {
   readonly joinRoom: ReturnType<typeof vi.fn>;
   readonly makeMove: ReturnType<typeof vi.fn>;
   readonly rematch: ReturnType<typeof vi.fn>;
-  emit(match: SerializedMatch | null, connectionState?: RoomStateSnapshot["connectionState"]): void;
+  emit(
+    roomDto: RoomDto | null,
+    mySeat: Seat | null,
+    connectionState?: RoomStateSnapshot["connectionState"],
+  ): void;
+  snapshot(): RoomStateSnapshot;
 }
 
 function createStubBackend(): StubBackend {
   let snapshot: RoomStateSnapshot = {
-    match: null,
+    roomDto: null,
+    mySeat: null,
     connectionState: "idle",
   };
   const listeners = new Set<() => void>();
 
   function emit(
-    match: SerializedMatch | null,
+    roomDto: RoomDto | null,
+    mySeat: Seat | null,
     connectionState: RoomStateSnapshot["connectionState"] = "connected",
   ) {
-    snapshot = { match, connectionState };
+    snapshot = { roomDto, mySeat, connectionState };
     for (const listener of listeners) listener();
+  }
+
+  function readSnapshot(): RoomStateSnapshot {
+    return snapshot;
   }
 
   function useRoomState(): RoomStateSnapshot {
@@ -61,17 +91,17 @@ function createStubBackend(): StubBackend {
   }
 
   const createRoom = vi.fn(async () => {
-    emit(serialize(makeMatch(OPEN_SEAT)));
+    emit(roomDto(makeMatch(OPEN_SEAT)), "a");
     return { roomCode: ROOM_CODE, seat: "a" as Seat };
   });
   const joinRoom = vi.fn(async () => {
-    emit(serialize(makeMatch()));
+    emit(roomDto(makeMatch()), "b");
     return { roomCode: ROOM_CODE, seat: "b" as Seat };
   });
-  const makeMove = vi.fn(async () => snapshot.match!);
-  const rematch = vi.fn(async () => snapshot.match!);
+  const makeMove = vi.fn(async () => roomStateDto(makeMatch(), "a"));
+  const rematch = vi.fn(async () => roomStateDto(makeMatch(), "a"));
 
-  return { useRoomState, createRoom, joinRoom, makeMove, rematch, emit };
+  return { useRoomState, createRoom, joinRoom, makeMove, rematch, emit, snapshot: readSnapshot };
 }
 
 describe("useOnlineGame", () => {
@@ -113,7 +143,7 @@ describe("useOnlineGame", () => {
 
     await act(async () => {
       await result.current.createRoom();
-      backend.emit(serialize(makeMatch()));
+      backend.emit(roomDto(makeMatch()), "a");
     });
 
     await act(async () => {
@@ -149,7 +179,7 @@ describe("useOnlineGame", () => {
 
     await act(async () => {
       await result.current.createRoom();
-      backend.emit(serialize(makeMatch()));
+      backend.emit(roomDto(makeMatch()), "a");
     });
 
     await act(async () => {
@@ -165,8 +195,8 @@ describe("useOnlineGame", () => {
     if (!applied.ok) throw new Error(applied.error);
 
     await act(async () => {
-      backend.emit(serialize(applied.value));
-      backend.emit(serialize(applied.value));
+      backend.emit(roomDto(applied.value), "a");
+      backend.emit(roomDto(applied.value), "a");
     });
 
     await waitFor(() => {
@@ -185,7 +215,7 @@ describe("useOnlineGame", () => {
 
     await act(async () => {
       await result.current.createRoom();
-      backend.emit(serialize(makeMatch()));
+      backend.emit(roomDto(makeMatch()), "a");
     });
 
     await act(async () => {
@@ -193,5 +223,20 @@ describe("useOnlineGame", () => {
     });
 
     expect(result.current.error).toBe("out_of_turn");
+  });
+
+  it("consumes room snapshots without user or guest identifiers", async () => {
+    const backend = createStubBackend();
+    const { result } = renderHook(() => useOnlineGame(backend));
+
+    await act(async () => {
+      await result.current.createRoom();
+    });
+
+    const consumedSnapshot = JSON.stringify(backend.snapshot());
+    expect(consumedSnapshot).not.toContain("user:a");
+    expect(consumedSnapshot).not.toContain("user:b");
+    expect(consumedSnapshot).not.toContain("userId");
+    expect(result.current.mySeat).toBe("a");
   });
 });

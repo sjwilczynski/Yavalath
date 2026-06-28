@@ -6,7 +6,7 @@ import type { Match, Seat } from "@yavalath/match";
 import { useSyncExternalStore } from "react";
 import App from "./App";
 import { serializeMatch } from "../convex/matchSerialization";
-import type { SerializedMatch } from "../convex/matchSerialization";
+import type { RoomDto, RoomStateDto } from "../convex/matchSerialization";
 import type { OnlineBackend, RoomStateSnapshot } from "./online/useOnlineGame";
 
 class TestWorker {
@@ -27,11 +27,30 @@ function onlineMatch(): Match {
   });
 }
 
+function onlineRoomDto(): RoomDto {
+  const serialized = serializeMatch(onlineMatch());
+  return {
+    ...serialized,
+    seats: {
+      a: { seat: "a", player: serialized.seats.a.player, occupied: true },
+      b: { seat: "b", player: serialized.seats.b.player, occupied: true },
+    },
+  };
+}
+
+function onlineRoomStateDto(mySeat: Seat): RoomStateDto {
+  return { roomDto: onlineRoomDto(), mySeat };
+}
+
 function createOnlineBackendStub(): OnlineBackend {
-  let snapshot: RoomStateSnapshot = { match: null, connectionState: "idle" };
+  let snapshot: RoomStateSnapshot = {
+    roomDto: null,
+    mySeat: null,
+    connectionState: "idle",
+  };
   const listeners = new Set<() => void>();
-  const emit = (match: SerializedMatch | null) => {
-    snapshot = { match, connectionState: "connected" };
+  const emit = (roomDto: RoomDto | null, mySeat: Seat | null) => {
+    snapshot = { roomDto, mySeat, connectionState: "connected" };
     for (const listener of listeners) listener();
   };
 
@@ -49,11 +68,11 @@ function createOnlineBackendStub(): OnlineBackend {
   return {
     useRoomState,
     createRoom: async () => {
-      emit(serializeMatch(onlineMatch()));
+      emit(onlineRoomDto(), "a");
       return { roomCode: ONLINE_ROOM, seat: "a" as Seat };
     },
     joinRoom: async () => {
-      emit(serializeMatch(onlineMatch()));
+      emit(onlineRoomDto(), "b");
       return { roomCode: ONLINE_ROOM, seat: "b" as Seat };
     },
     makeMove: async (command) => {
@@ -68,13 +87,30 @@ function createOnlineBackendStub(): OnlineBackend {
       );
       if (!applied.ok) throw new Error(applied.error);
       const serialized = serializeMatch(applied.value);
-      emit(serialized);
-      return serialized;
+      emit(
+        {
+          ...serialized,
+          seats: {
+            a: { seat: "a", player: serialized.seats.a.player, occupied: true },
+            b: { seat: "b", player: serialized.seats.b.player, occupied: true },
+          },
+        },
+        command.seat,
+      );
+      return {
+        roomDto: {
+          ...serialized,
+          seats: {
+            a: { seat: "a", player: serialized.seats.a.player, occupied: true },
+            b: { seat: "b", player: serialized.seats.b.player, occupied: true },
+          },
+        },
+        mySeat: command.seat,
+      };
     },
     rematch: async () => {
-      const serialized = serializeMatch(onlineMatch());
-      emit(serialized);
-      return serialized;
+      emit(onlineRoomDto(), "a");
+      return onlineRoomStateDto("a");
     },
   };
 }

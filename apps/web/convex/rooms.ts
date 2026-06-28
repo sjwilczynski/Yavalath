@@ -1,6 +1,12 @@
 import { ConvexError, v } from "convex/values";
-import { deserializeMatch, historyResultForSeat, roomStatus, serializeMatch } from "./matchSerialization";
-import type { SerializedMatch } from "./matchSerialization";
+import {
+  deserializeMatch,
+  historyResultForSeat,
+  roomStatus,
+  serializeMatch,
+  toRoomDto,
+} from "./matchSerialization";
+import type { RoomStateDto, SerializedMatch } from "./matchSerialization";
 import { mutation, query } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -14,12 +20,14 @@ function normalizeRoomCode(roomCode: string): string {
   return roomCode.trim().toUpperCase();
 }
 
-function seededRandom(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state * 1664525 + 1013904223) >>> 0;
-    return state / 0x100000000;
-  };
+function cryptoRandom(): number {
+  const values = new Uint32Array(1);
+  globalThis.crypto.getRandomValues(values);
+  const value = values[0];
+  if (value === undefined) {
+    throw new Error("Failed to read crypto random value");
+  }
+  return value / 0x100000000;
 }
 
 function convexError(kind: string, message: string): ConvexError<{ kind: string; message: string }> {
@@ -42,6 +50,21 @@ async function userIdFromIdentity(
     "missing_identity",
     "Pass guestId when the Convex client is not authenticated.",
   );
+}
+
+async function userIdFromOptionalIdentity(
+  ctx: Pick<QueryCtx, "auth">,
+  guestId: string | undefined,
+): Promise<string | null> {
+  const identity = await ctx.auth.getUserIdentity();
+  if (identity !== null) return identity.tokenIdentifier;
+
+  const normalizedGuestId = guestId?.trim();
+  if (normalizedGuestId !== undefined && normalizedGuestId.length > 0) {
+    return `guest:${normalizedGuestId}`;
+  }
+
+  return null;
 }
 
 async function roomByCode(
@@ -75,6 +98,13 @@ function checkedSeat(match: Match, userId: string, requestedSeat: Seat | undefin
   return assignedSeat;
 }
 
+function roomStateForUser(match: Match, userId: string | null): RoomStateDto {
+  return {
+    roomDto: toRoomDto(match, OPEN_SEAT_USER_ID),
+    mySeat: userId === null ? null : seatForUser(match, userId),
+  };
+}
+
 async function writeHistory(ctx: MutationCtx, match: Match): Promise<void> {
   if (match.result === undefined) return;
 
@@ -99,10 +129,9 @@ export const createRoom = mutation({
   handler: async (ctx, args): Promise<{ roomCode: string; seat: Seat }> => {
     const userId = await userIdFromIdentity(ctx, args.guestId);
     const now = Date.now();
-    const random = seededRandom(now);
 
     for (let attempt = 0; attempt < ROOM_CODE_ATTEMPTS; attempt += 1) {
-      const roomCode = generateRoomCode(random);
+      const roomCode = generateRoomCode(cryptoRandom);
       const existing = await roomByCode(ctx, roomCode);
       if (existing !== null) continue;
 
@@ -167,7 +196,7 @@ export const makeMove = mutation({
     move: v.object({ q: v.number(), r: v.number() }),
     expectedPly: v.number(),
   },
-  handler: async (ctx, args): Promise<SerializedMatch> => {
+  handler: async (ctx, args): Promise<RoomStateDto> => {
     const userId = await userIdFromIdentity(ctx, args.guestId);
     const roomCode = normalizeRoomCode(args.roomCode);
     const room = await roomByCode(ctx, roomCode);
@@ -200,13 +229,13 @@ export const makeMove = mutation({
       await writeHistory(ctx, updated);
     }
 
-    return serialized;
+    return roomStateForUser(updated, userId);
   },
 });
 
 export const rematch = mutation({
   args: { roomCode: v.string(), guestId: v.optional(v.string()) },
-  handler: async (ctx, args): Promise<SerializedMatch> => {
+  handler: async (ctx, args): Promise<RoomStateDto> => {
     const userId = await userIdFromIdentity(ctx, args.guestId);
     const roomCode = normalizeRoomCode(args.roomCode);
     const room = await roomByCode(ctx, roomCode);
@@ -229,19 +258,21 @@ export const rematch = mutation({
       status: roomStatus(next.value),
       lastMoveAt: next.value.lastMoveAt,
     });
-    return serialized;
+    return roomStateForUser(next.value, userId);
   },
 });
 
 export const roomState = query({
-  args: { roomCode: v.string() },
-  handler: async (ctx, args): Promise<SerializedMatch | null> => {
+  args: { roomCode: v.string(), guestId: v.optional(v.string()) },
+  handler: async (ctx, args): Promise<RoomStateDto | null> => {
     const roomCode = normalizeRoomCode(args.roomCode);
     if (!isValidRoomCode(roomCode)) return null;
 
     const room = await roomByCode(ctx, roomCode);
     if (room === null) return null;
-    return serializeMatch(decodeRoom(room));
+    const match = decodeRoom(room);
+    const userId = await userIdFromOptionalIdentity(ctx, args.guestId);
+    return roomStateForUser(match, userId);
   },
 });
 
@@ -250,11 +281,16 @@ export const myHistory = query({
   handler: async (ctx, args) => {
     const userId = await userIdFromIdentity(ctx, args.guestId);
     const limit = Math.min(Math.max(args.limit ?? 20, 1), 100);
-    return await ctx.db
+    const rows = await ctx.db
       .query("matchHistory")
       .withIndex("by_user", (index) => index.eq("userId", userId))
       .order("desc")
       .take(limit);
+    return rows.map((row) => ({
+      roomCode: row.roomCode,
+      result: row.result,
+      finishedAt: row.finishedAt,
+    }));
   },
 });
 
@@ -264,6 +300,7 @@ export const associateGuest = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (identity === null) return { associated: 0 };
 
+    // Guest ids are bearer credentials; this migration only proves control of that local secret.
     const guestUserId = `guest:${args.guestId.trim()}`;
     const rows = await ctx.db
       .query("matchHistory")

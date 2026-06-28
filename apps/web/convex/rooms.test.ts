@@ -1,7 +1,7 @@
 import { convexTest } from "convex-test";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./_generated/api";
-import type { SerializedMatch } from "./matchSerialization";
+import type { RoomStateDto } from "./matchSerialization";
 import schema from "./schema";
 
 const modules = {
@@ -10,6 +10,19 @@ const modules = {
   "./rooms.ts": () => import("./rooms"),
   "./crons.ts": () => import("./crons"),
 };
+
+beforeEach(() => {
+  let next = 1;
+  vi.stubGlobal("crypto", {
+    getRandomValues: (array: Uint32Array) => {
+      for (let index = 0; index < array.length; index += 1) {
+        array[index] = next;
+        next += 1;
+      }
+      return array;
+    },
+  });
+});
 
 function roomArgs(roomCode: string, guestId: string) {
   return { roomCode, guestId };
@@ -66,37 +79,94 @@ describe("Convex rooms", () => {
       ...roomArgs(roomCode, "alice"),
       move: { q: 0, r: 0 },
       expectedPly: 0,
-    })) as SerializedMatch;
-    expect(first.ply).toBe(1);
+    })) as RoomStateDto;
+    expect(first.mySeat).toBe("a");
+    expect(first.roomDto.ply).toBe(1);
+    expect(JSON.stringify(first)).not.toContain("guest:");
+    expect(JSON.stringify(first)).not.toContain("userId");
 
     const replay = (await t.mutation(api.rooms.makeMove, {
       ...roomArgs(roomCode, "alice"),
       move: { q: 0, r: 0 },
       expectedPly: 0,
-    })) as SerializedMatch;
-    expect(replay.ply).toBe(1);
-    expect(replay.moves).toHaveLength(1);
+    })) as RoomStateDto;
+    expect(replay.roomDto.ply).toBe(1);
+    expect(replay.roomDto.moves).toHaveLength(1);
 
-    const state = (await t.query(api.rooms.roomState, { roomCode })) as SerializedMatch | null;
-    expect(state?.ply).toBe(1);
-    expect(state?.moves).toHaveLength(1);
+    const state = (await t.query(api.rooms.roomState, { roomCode })) as RoomStateDto | null;
+    expect(state?.roomDto.ply).toBe(1);
+    expect(state?.roomDto.moves).toHaveLength(1);
+  });
+
+  it("redacts roomState seat user ids while deriving mySeat for the caller", async () => {
+    const { t, roomCode } = await createJoinedRoom();
+
+    const aliceState = (await t.query(
+      api.rooms.roomState,
+      roomArgs(roomCode, "alice"),
+    )) as RoomStateDto | null;
+    const observerState = (await t.query(api.rooms.roomState, {
+      roomCode,
+      guestId: "mallory",
+    })) as RoomStateDto | null;
+
+    expect(aliceState?.mySeat).toBe("a");
+    expect(observerState?.mySeat).toBeNull();
+    expect(aliceState?.roomDto.seats).toEqual({
+      a: { seat: "a", player: 0, occupied: true },
+      b: { seat: "b", player: 1, occupied: true },
+    });
+    expect(aliceState?.roomDto.ply).toBe(0);
+    expect(JSON.stringify(aliceState)).not.toContain("guest:alice");
+    expect(JSON.stringify(aliceState)).not.toContain("guest:bob");
+    expect(JSON.stringify(aliceState)).not.toContain("userId");
+  });
+
+  it("does not let a non-participant move with a guessed or blank guest id", async () => {
+    const { t, roomCode } = await createJoinedRoom();
+
+    await expect(
+      t.mutation(api.rooms.makeMove, {
+        ...roomArgs(roomCode, "mallory"),
+        seat: "a",
+        move: { q: 0, r: 0 },
+        expectedPly: 0,
+      }),
+    ).rejects.toMatchObject({ data: { kind: "not_seated" } });
+
+    await expect(
+      t.mutation(api.rooms.makeMove, {
+        roomCode,
+        guestId: "",
+        seat: "b",
+        move: { q: 0, r: 0 },
+        expectedPly: 0,
+      }),
+    ).rejects.toMatchObject({ data: { kind: "missing_identity" } });
   });
 
   it("writes terminal match history and rematches with colours swapped", async () => {
     const { t, roomCode } = await createJoinedRoom();
 
-    const finished = (await playTerminalLoss(roomCode, t)) as SerializedMatch;
-    expect(finished.result).toEqual({ kind: "loss", loserSeat: "a", winnerSeat: "b" });
+    const finished = (await playTerminalLoss(roomCode, t)) as RoomStateDto;
+    expect(finished.roomDto.result).toEqual({ kind: "loss", loserSeat: "a", winnerSeat: "b" });
+    expect(JSON.stringify(finished)).not.toContain("guest:");
+    expect(JSON.stringify(finished)).not.toContain("userId");
 
     const aliceHistory = await t.query(api.rooms.myHistory, { guestId: "alice" });
     const bobHistory = await t.query(api.rooms.myHistory, { guestId: "bob" });
-    expect(aliceHistory).toMatchObject([{ roomCode, result: "loss", opponentId: "guest:bob" }]);
-    expect(bobHistory).toMatchObject([{ roomCode, result: "win", opponentId: "guest:alice" }]);
+    expect(aliceHistory).toEqual([{ roomCode, result: "loss", finishedAt: expect.any(Number) }]);
+    expect(bobHistory).toEqual([{ roomCode, result: "win", finishedAt: expect.any(Number) }]);
+    expect(JSON.stringify(aliceHistory)).not.toContain("guest:");
+    expect(JSON.stringify(bobHistory)).not.toContain("guest:");
 
-    const next = (await t.mutation(api.rooms.rematch, roomArgs(roomCode, "bob"))) as SerializedMatch;
-    expect(next.ply).toBe(0);
-    expect(next.seats.a).toMatchObject({ player: 1, userId: "guest:alice" });
-    expect(next.seats.b).toMatchObject({ player: 0, userId: "guest:bob" });
-    expect(next.game.toMove).toBe(0);
+    const next = (await t.mutation(api.rooms.rematch, roomArgs(roomCode, "bob"))) as RoomStateDto;
+    expect(next.mySeat).toBe("b");
+    expect(next.roomDto.ply).toBe(0);
+    expect(next.roomDto.seats.a).toEqual({ seat: "a", player: 1, occupied: true });
+    expect(next.roomDto.seats.b).toEqual({ seat: "b", player: 0, occupied: true });
+    expect(next.roomDto.game.toMove).toBe(0);
+    expect(JSON.stringify(next)).not.toContain("guest:");
+    expect(JSON.stringify(next)).not.toContain("userId");
   });
 });
