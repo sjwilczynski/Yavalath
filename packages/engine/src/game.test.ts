@@ -48,6 +48,28 @@ describe("applyMove — placement and validation", () => {
   it("throws when the target cell is off the board", () => {
     expect(() => applyMove(createGame(), { q: 4, r: 1 })).toThrow(/not on the board/i);
   });
+
+  it("throws on non-integer coordinates", () => {
+    expect(() => applyMove(createGame(), { q: 0.5, r: 0 })).toThrow(/non-integer/i);
+  });
+
+  it("stores a canonical copy so caller mutation doesn't affect history", () => {
+    const move = { q: 1, r: 2 };
+    const next = applyMove(createGame(), move);
+    (move as { q: number; r: number }).q = 99;
+    (move as { q: number; r: number }).r = 99;
+    expect(next.history[0]).toEqual({ q: 1, r: 2 });
+  });
+});
+
+describe("createGame — ruleset validation", () => {
+  it("throws when boardRadius is zero", () => {
+    expect(() => createGame({ swapRule: false, boardRadius: 0 })).toThrow(/boardRadius/i);
+  });
+
+  it("throws when boardRadius is fractional", () => {
+    expect(() => createGame({ swapRule: false, boardRadius: 1.5 })).toThrow(/boardRadius/i);
+  });
 });
 
 function stateWith(cells: Array<[string, Player]>, toMove: Player): GameState {

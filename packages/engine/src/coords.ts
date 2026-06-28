@@ -39,9 +39,10 @@ export function allCells(radius: number = BOARD_RADIUS): readonly Axial[] {
   for (let q = -radius; q <= radius; q++) {
     for (let r = -radius; r <= radius; r++) {
       const cell = { q, r };
-      if (isOnBoard(cell, radius)) cells.push(cell);
+      if (isOnBoard(cell, radius)) cells.push(Object.freeze(cell));
     }
   }
-  cellsCache.set(radius, cells);
-  return cells;
+  const frozen = Object.freeze(cells);
+  cellsCache.set(radius, frozen);
+  return frozen;
 }

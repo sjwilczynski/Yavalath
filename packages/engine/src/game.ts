@@ -4,6 +4,11 @@ import { DEFAULT_RULESET } from "./types";
 import type { GameState, Player, Ruleset, Status } from "./types";
 
 export function createGame(ruleset: Ruleset = DEFAULT_RULESET): GameState {
+  if (!Number.isInteger(ruleset.boardRadius) || ruleset.boardRadius < 1) {
+    throw new Error(
+      `boardRadius must be a positive integer, got ${ruleset.boardRadius}`,
+    );
+  }
   return {
     ruleset,
     board: new Map(),
@@ -79,25 +84,31 @@ export function applyMove(state: GameState, cell: Axial): GameState {
   if (state.status.kind !== "in_progress") {
     throw new Error("Cannot move: the game is already over");
   }
+  if (!Number.isInteger(cell.q) || !Number.isInteger(cell.r)) {
+    throw new Error(
+      `Cell (${cell.q},${cell.r}) has non-integer coordinates`,
+    );
+  }
   if (!isOnBoard(cell, state.ruleset.boardRadius)) {
     throw new Error(`Cell (${cell.q},${cell.r}) is not on the board`);
   }
-  const key = cellKey(cell);
+  const placed = { q: cell.q, r: cell.r };
+  const key = cellKey(placed);
   if (state.board.has(key)) {
-    throw new Error(`Cell (${cell.q},${cell.r}) is already occupied`);
+    throw new Error(`Cell (${placed.q},${placed.r}) is already occupied`);
   }
 
   const player = state.toMove;
   const board = new Map(state.board);
   board.set(key, player);
 
-  const status = evaluate(board, cell, player, state.ruleset.boardRadius);
+  const status = evaluate(board, placed, player, state.ruleset.boardRadius);
 
   return {
     ruleset: state.ruleset,
     board,
     toMove: nextPlayer(player),
     status,
-    history: [...state.history, cell],
+    history: [...state.history, placed],
   };
 }

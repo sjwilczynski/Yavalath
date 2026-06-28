@@ -27,4 +27,15 @@ describe("coords", () => {
   it("returns every cell as on-board", () => {
     expect(allCells().every((c) => isOnBoard(c))).toBe(true);
   });
+
+  it("returns a frozen array (Object.isFrozen)", () => {
+    expect(Object.isFrozen(allCells(1))).toBe(true);
+  });
+
+  it("throws when attempting to push to the cached array", () => {
+    const cells = allCells(1);
+    expect(() => {
+      (cells as unknown as number[]).push(0);
+    }).toThrow();
+  });
 });
