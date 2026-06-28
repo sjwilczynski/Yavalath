@@ -1,3 +1,2 @@
-// Temporary placeholder so the toolchain has a file to compile.
-// Replaced by real exports in Task 4.
-export const ENGINE_PACKAGE = "@yavalath/engine";
+export { BOARD_RADIUS, LINE_DIRECTIONS, cellKey, isOnBoard, allCells } from "./coords";
+export type { Axial } from "./coords";
