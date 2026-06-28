@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyMove, createGame, getLegalMoves, getStatus } from "./game";
+import { DEFAULT_RULESET } from "./types";
+import type { GameState, Player } from "./types";
 
 describe("createGame / getLegalMoves / getStatus", () => {
   it("starts in progress with player 0 to move and an empty board", () => {
@@ -45,5 +47,59 @@ describe("applyMove — placement and validation", () => {
 
   it("throws when the target cell is off the board", () => {
     expect(() => applyMove(createGame(), { q: 4, r: 1 })).toThrow(/not on the board/i);
+  });
+});
+
+function stateWith(cells: Array<[string, Player]>, toMove: Player): GameState {
+  return {
+    ruleset: DEFAULT_RULESET,
+    board: new Map(cells),
+    toMove,
+    status: { kind: "in_progress" },
+    history: [],
+  };
+}
+
+describe("applyMove — win (4+ in a row)", () => {
+  it("wins by filling a gap to make four (never passing through a losing three)", () => {
+    // Player 0 holds (0,0),(1,0) and (3,0); playing (2,0) completes four.
+    const state = stateWith([["0,0", 0], ["1,0", 0], ["3,0", 0]], 0);
+    const next = applyMove(state, { q: 2, r: 0 });
+
+    expect(next.status.kind).toBe("win");
+    if (next.status.kind === "win") {
+      expect(next.status.winner).toBe(0);
+      expect(next.status.line).toHaveLength(4);
+    }
+  });
+
+  it("treats a five-in-a-row as a win", () => {
+    const state = stateWith(
+      [["-2,0", 0], ["-1,0", 0], ["1,0", 0], ["2,0", 0]],
+      0,
+    );
+    const next = applyMove(state, { q: 0, r: 0 });
+    expect(next.status.kind).toBe("win");
+    if (next.status.kind === "win") {
+      expect(next.status.line).toHaveLength(5);
+    }
+  });
+
+  it("a four wins even when the same move also completes a three on another axis", () => {
+    // (2,0) completes four along (1,0): (0,0),(1,0),(2,0),(3,0)
+    // and would complete three along (0,1): (2,0),(2,1),(2,2).
+    const state = stateWith(
+      [["0,0", 0], ["1,0", 0], ["3,0", 0], ["2,1", 0], ["2,2", 0]],
+      0,
+    );
+    const next = applyMove(state, { q: 2, r: 0 });
+    expect(next.status.kind).toBe("win");
+  });
+
+  it("offers no legal moves once the game is won", () => {
+    const state = stateWith([["0,0", 0], ["1,0", 0], ["3,0", 0]], 0);
+    const next = applyMove(state, { q: 2, r: 0 });
+    expect(getLegalMoves(next)).toEqual([]);
+    expect(() => applyMove(next, { q: 0, r: 1 })).toThrow(/already over/i);
   });
 });
