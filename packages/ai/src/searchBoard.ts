@@ -171,6 +171,34 @@ export class SearchBoard {
     this.toMoveCount--;
   }
 
+  /** Total number of cells on the board (constant after construction). */
+  get cellCount(): number {
+    return this._emptyCount + this.toMoveCount;
+  }
+
+  /** Returns the owner of a cell: -1 = empty, 0 = player 0, 1 = player 1. */
+  getPlayerAt(index: number): -1 | 0 | 1 {
+    return (this.board[index] ?? -1) as -1 | 0 | 1;
+  }
+
+  /**
+   * Calls `callback` once for every maximal line on the board.
+   * Each line is an array of cell indices in order along the axis.
+   * Only yields lines that start at a board edge (no predecessor in the axis direction).
+   */
+  forEachLine(callback: (line: readonly number[]) => void): void {
+    for (let i = 0; i < this.geo.cellCount; i++) {
+      const axesForCell = this.geo.neighbours[i];
+      if (axesForCell === undefined) continue;
+      for (const [pos, neg] of axesForCell) {
+        if (neg.length === 0) {
+          // Cell i has no predecessor in this direction → it's the start of the line
+          callback([i, ...pos]);
+        }
+      }
+    }
+  }
+
   indexToAxial(index: number): Axial {
     const cell = this.geo.cells[index];
     if (cell === undefined) throw new Error(`Invalid index ${index}`);
