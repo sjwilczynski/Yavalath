@@ -6,7 +6,6 @@ export default defineConfig({
       "packages/**/src/**/*.test.ts",
       "apps/**/src/**/*.test.{ts,tsx}",
     ],
-    passWithNoTests: true,
     setupFiles: ["./apps/web/src/test-setup.ts"],
     environmentMatchGlobs: [["apps/web/**", "jsdom"]],
   },

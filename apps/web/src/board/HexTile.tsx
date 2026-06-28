@@ -53,6 +53,10 @@ export default function HexTile({
   return (
     <g
       data-cell={key}
+      {...(piece !== undefined && {
+        role: "img" as const,
+        "aria-label": `${piece === 0 ? "Green" : "Orange"} stone at ${cell.q},${cell.r}`,
+      })}
       {...(canSelect && {
         role: "button" as const,
         tabIndex: 0,
@@ -83,6 +87,28 @@ export default function HexTile({
           }
           strokeWidth={1}
           className={pieceClasses || undefined}
+        />
+      )}
+
+      {/* Non-color shape marker for Player 0 (green): filled dot */}
+      {piece === 0 && (
+        <circle
+          cx={center.x}
+          cy={center.y}
+          r={HEX_SIZE * 0.16}
+          fill="var(--color-p0-hi)"
+        />
+      )}
+
+      {/* Non-color shape marker for Player 1 (orange): open ring */}
+      {piece === 1 && (
+        <circle
+          cx={center.x}
+          cy={center.y}
+          r={HEX_SIZE * 0.18}
+          fill="none"
+          stroke="var(--color-p1-hi)"
+          strokeWidth={2}
         />
       )}
 

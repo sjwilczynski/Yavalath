@@ -128,5 +128,61 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: /new game/i }));
     expect(container2.querySelectorAll('[data-testid="hex-piece"]')).toHaveLength(0);
   });
+
+  it("corrupt localStorage value renders a fresh empty board without crashing", () => {
+    localStorage.setItem("yavalath:localgame:v1", "{}");
+    const { container } = render(<App />);
+    expect(container.querySelectorAll('[data-testid="hex-cell"]')).toHaveLength(61);
+    expect(container.querySelectorAll('[data-testid="hex-piece"]')).toHaveLength(0);
+  });
+
+  it("undo after terminal loss reopens play", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Drive P0 (Green) into a 3-in-a-row loss
+    await user.click(screen.getByRole("button", { name: "Place stone at 0,0" })); // P0
+    await user.click(screen.getByRole("button", { name: "Place stone at 0,2" })); // P1
+    await user.click(screen.getByRole("button", { name: "Place stone at 1,0" })); // P0
+    await user.click(screen.getByRole("button", { name: "Place stone at 1,2" })); // P1
+    await user.click(screen.getByRole("button", { name: "Place stone at 2,0" })); // P0 → loss
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    // Dismiss dialog via Escape
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    // Undo the losing move
+    await user.click(screen.getByRole("button", { name: /undo/i }));
+
+    // Game is back in_progress — legal cells are available again
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(
+      screen.getAllByRole("button", { name: /place stone at/i }),
+    ).not.toHaveLength(0);
+  });
+
+  it("terminal game persists across remount", async () => {
+    const user = userEvent.setup();
+    const { container, unmount } = render(<App />);
+
+    // Drive to a terminal (loss) state
+    await user.click(screen.getByRole("button", { name: "Place stone at 0,0" })); // P0
+    await user.click(screen.getByRole("button", { name: "Place stone at 0,2" })); // P1
+    await user.click(screen.getByRole("button", { name: "Place stone at 1,0" })); // P0
+    await user.click(screen.getByRole("button", { name: "Place stone at 1,2" })); // P1
+    await user.click(screen.getByRole("button", { name: "Place stone at 2,0" })); // P0 → loss
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(container.querySelectorAll('[data-testid="hex-piece"]')).toHaveLength(5);
+
+    unmount();
+
+    // Remount — should restore the terminal state
+    const { container: container2 } = render(<App />);
+    expect(container2.querySelectorAll('[data-testid="hex-piece"]')).toHaveLength(5);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
 });
 

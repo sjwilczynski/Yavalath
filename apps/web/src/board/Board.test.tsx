@@ -127,4 +127,18 @@ describe("Board", () => {
       expect(poly).toHaveClass("win-cell");
     }
   });
+
+  it("occupied cells expose distinguishable accessible labels (color-independent)", () => {
+    let state = createGame();
+    state = applyMove(state, { q: 0, r: 0 }); // P0 = Green
+    state = applyMove(state, { q: 1, r: 1 }); // P1 = Orange
+
+    render(<Board state={state} />);
+
+    expect(screen.getByRole("img", { name: /green stone at 0,0/i })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /orange stone at 1,1/i })).toBeInTheDocument();
+    // Labels are distinct — green ≠ orange
+    expect(screen.queryByRole("img", { name: /green stone at 1,1/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /orange stone at 0,0/i })).not.toBeInTheDocument();
+  });
 });

@@ -71,6 +71,16 @@
   opacity: 0.8;
 }
 
+/* Keyboard focus ring — NOT suppressed by prefers-reduced-motion (it is a static style, not an animation) */
+g[role="button"]:focus {
+  outline: none;
+}
+g[role="button"]:focus-visible > polygon[data-testid="hex-cell"] {
+  stroke: var(--color-last);
+  stroke-width: 3;
+  filter: drop-shadow(0 0 4px var(--color-last));
+}
+
 @media (prefers-reduced-motion: reduce) {
   .stone,
   .last-move,

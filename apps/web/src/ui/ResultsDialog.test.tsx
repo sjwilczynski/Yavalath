@@ -72,4 +72,11 @@ describe("ResultsDialog", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+
+  it("shows a draw message for a draw status", () => {
+    const drawStatus: Status = { kind: "draw" };
+    render(<ResultsDialog status={drawStatus} onRestart={() => {}} />);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByText(/draw/i)).toBeInTheDocument();
+  });
 });
