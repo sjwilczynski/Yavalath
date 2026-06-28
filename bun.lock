@@ -22,6 +22,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@radix-ui/react-dialog": "^1",
+        "@yavalath/ai": "workspace:*",
         "@yavalath/engine": "workspace:*",
         "react": "^19",
         "react-dom": "^19",
@@ -37,6 +38,13 @@
         "jsdom": "^26",
         "tailwindcss": "^4",
         "vite": "^6",
+      },
+    },
+    "packages/ai": {
+      "name": "@yavalath/ai",
+      "version": "0.0.0",
+      "dependencies": {
+        "@yavalath/engine": "workspace:*",
       },
     },
     "packages/engine": {
@@ -372,6 +380,8 @@
     "@vitest/spy": ["@vitest/spy@3.2.6", "", { "dependencies": { "tinyspy": "^4.0.3" } }, "sha512-oq6BbH68WzcWmwtBrU9nqLeaXTR4XwJF7FSLkKEZo4i6eoXcrxjcwSuTvWBIRUTC6VC72nXYunzqgZA+IKdtxg=="],
 
     "@vitest/utils": ["@vitest/utils@3.2.6", "", { "dependencies": { "@vitest/pretty-format": "3.2.6", "loupe": "^3.1.4", "tinyrainbow": "^2.0.0" } }, "sha512-lI23nIs4bnT3T8NIoh+vFaz5s2/DdP0Jgt2jxwgWljvwn82cLJtyi/If+fjFyoLMGIOz0U/fKvWE0d4jsNQEfg=="],
+
+    "@yavalath/ai": ["@yavalath/ai@workspace:packages/ai"],
 
     "@yavalath/engine": ["@yavalath/engine@workspace:packages/engine"],
 
