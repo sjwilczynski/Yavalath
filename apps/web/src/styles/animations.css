@@ -38,6 +38,15 @@
     filter: drop-shadow(0 0 6px var(--color-win));
   }
 }
+@keyframes loss-glow {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 0 var(--color-loss));
+  }
+  50% {
+    filter: drop-shadow(0 0 6px var(--color-loss));
+  }
+}
 .stone {
   animation: stone-pop 220ms ease-out both;
   transform-origin: center;
@@ -51,6 +60,9 @@
 .win-cell {
   animation: win-glow 1.2s ease-in-out infinite;
 }
+.loss-cell {
+  animation: loss-glow 1.2s ease-in-out infinite;
+}
 .legal:hover {
   fill: var(--color-legal);
   cursor: pointer;
@@ -60,7 +72,8 @@
   .stone,
   .last-move,
   .last-ring,
-  .win-cell {
+  .win-cell,
+  .loss-cell {
     animation: none !important;
   }
 }
