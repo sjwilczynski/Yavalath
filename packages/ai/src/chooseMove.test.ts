@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { applyMove, cellKey, createGame, getLegalMoves } from "@yavalath/engine";
-import type { Axial, GameState } from "@yavalath/engine";
+import type { Axial, GameState, Player, Status } from "@yavalath/engine";
 import { chooseMove } from "./chooseMove";
 import type { Difficulty } from "./difficulty";
 import { mulberry32 } from "./rng";
 import { SearchBoard } from "./searchBoard";
+import { search } from "./search";
 
 // Frozen clock so search always runs to full maxDepth
 const frozenNow = () => 0;
@@ -38,6 +39,73 @@ function allMovesAreLoss(state: GameState): boolean {
   });
 }
 
+function immediateWinningMoveIndices(state: GameState): number[] {
+  const board = SearchBoard.fromState(state);
+  const toMove = state.toMove;
+  const winningMoves: number[] = [];
+  for (const m of board.legalMoves()) {
+    const v = board.apply(m, toMove);
+    board.undo();
+    if (v === "win") winningMoves.push(m);
+  }
+  return winningMoves;
+}
+
+// Independent exhaustive minimax for strength fixtures: no TT, no move ordering,
+// no heuristic, and no calls to the production search().
+function oracleOutcome(
+  board: SearchBoard,
+  player: Player,
+  pliesRemaining: number,
+): -1 | 0 | 1 {
+  if (pliesRemaining <= 0) return 0;
+  const moves = board.legalMoves();
+  if (moves.length === 0) return 0;
+
+  const opp = (1 - player) as Player;
+  let best: -1 | 0 | 1 = -1;
+  for (const move of moves) {
+    const verdict = board.apply(move, player);
+    let score: -1 | 0 | 1;
+    if (verdict === "win") {
+      score = 1;
+    } else if (verdict === "loss") {
+      score = -1;
+    } else if (board.emptyCount === 0) {
+      score = 0;
+    } else {
+      score = (-oracleOutcome(board, opp, pliesRemaining - 1)) as -1 | 0 | 1;
+    }
+    board.undo();
+    if (score > best) best = score;
+    if (best === 1) break;
+  }
+  return best;
+}
+
+function oracleForcedWinMoves(state: GameState, depth: number): number[] {
+  const board = SearchBoard.fromState(state);
+  const toMove = state.toMove;
+  const opp = (1 - toMove) as Player;
+  const wins: number[] = [];
+  for (const move of board.legalMoves()) {
+    const verdict = board.apply(move, toMove);
+    let score: -1 | 0 | 1;
+    if (verdict === "win") {
+      score = 1;
+    } else if (verdict === "loss") {
+      score = -1;
+    } else if (board.emptyCount === 0) {
+      score = 0;
+    } else {
+      score = (-oracleOutcome(board, opp, depth - 1)) as -1 | 0 | 1;
+    }
+    board.undo();
+    if (score === 1) wins.push(move);
+  }
+  return wins;
+}
+
 // ---- Shared tactical positions -------------------------------------------
 
 // P0 has (-1,0),(0,0),(2,0); (1,0) empty → playing (1,0) gives 4-in-a-row (win).
@@ -65,6 +133,18 @@ const BLOCK_STATE = buildState([
 // ------------------------------------------------------------------
 
 describe("chooseMove – competence floor", () => {
+  it.each([
+    { kind: "win", winner: 0 } as Status,
+    { kind: "loss", loser: 1 } as Status,
+    { kind: "draw" } as Status,
+  ])("throws on terminal %s positions", (status) => {
+    const state = { ...createGame(), status } as GameState;
+
+    expect(() => chooseMove(state, "expert")).toThrow(
+      "chooseMove called on a terminal position",
+    );
+  });
+
   it("always takes an immediate winning move at every difficulty", () => {
     const winMove = { q: 1, r: 0 };
     for (const diff of ALL_DIFFICULTIES) {
@@ -138,6 +218,16 @@ describe("chooseMove – blocking", () => {
       random: () => 0,
       maxDepth: 2,
     });
+    expect(result.move).toEqual(blockCell);
+  });
+
+  it("expert still returns a block-safe candidate when search is already aborted", () => {
+    const result = chooseMove(BLOCK_STATE, "expert", {
+      signal: { aborted: true },
+      now: () => 0,
+      maxDepth: 2,
+    });
+
     expect(result.move).toEqual(blockCell);
   });
 
@@ -219,13 +309,51 @@ describe("chooseMove – determinism", () => {
 // ------------------------------------------------------------------
 
 describe("strength – Expert solves a known forced win", () => {
-  it("Expert finds the winning move (competence floor: take-the-win)", () => {
-    const result = chooseMove(WIN_THREAT_STATE, "expert", {
+  const FORCED_WIN_STATE = buildState([
+    { q: -2, r: 3 },
+    { q: -3, r: -1 },
+    { q: -4, r: 1 },
+    { q: -1, r: 4 },
+    { q: -4, r: 4 },
+    { q: 0, r: 3 },
+    { q: 0, r: -2 },
+    { q: -3, r: 0 },
+    { q: 2, r: -1 },
+    { q: -2, r: 1 },
+    { q: 1, r: -2 },
+    { q: -1, r: 2 },
+    { q: -1, r: -3 },
+    { q: -2, r: -1 },
+  ]);
+  const forcedWinMove = { q: -2, r: -2 };
+
+  it("requires lookahead to find the unique forced win", () => {
+    const board = SearchBoard.fromState(FORCED_WIN_STATE);
+    const forcedWinIndex = board.axialToIndex(forcedWinMove);
+
+    expect(immediateWinningMoveIndices(FORCED_WIN_STATE)).toHaveLength(0);
+    expect(oracleForcedWinMoves(FORCED_WIN_STATE, 3)).toEqual([
+      forcedWinIndex,
+    ]);
+
+    const shallow = search(SearchBoard.fromState(FORCED_WIN_STATE), 0, {
+      maxDepth: 1,
+      useTT: false,
       now: frozenNow,
-      maxDepth: 2,
     });
-    const after = applyMove(WIN_THREAT_STATE, result.move);
-    expect(after.status.kind).toBe("win");
+    const deep = search(SearchBoard.fromState(FORCED_WIN_STATE), 0, {
+      maxDepth: 3,
+      useTT: true,
+      now: frozenNow,
+    });
+    const expert = chooseMove(FORCED_WIN_STATE, "expert", {
+      now: frozenNow,
+      maxDepth: 3,
+    });
+
+    expect(shallow.moveIndex).not.toBe(forcedWinIndex);
+    expect(deep.moveIndex).toBe(forcedWinIndex);
+    expect(expert.move).toEqual(forcedWinMove);
   });
 
   it("Expert wins a game against an always-random-safe opponent", () => {

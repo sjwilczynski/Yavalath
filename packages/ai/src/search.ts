@@ -3,9 +3,11 @@ import { evaluate } from "./evaluate";
 import type { SearchBoard } from "./searchBoard";
 import {
   TranspositionTable,
-  hash as computeHash,
+  hashPair as computeHashPair,
+  SIDE_TO_MOVE_LOCK,
   SIDE_TO_MOVE_KEY,
   zobristKey,
+  zobristLock,
 } from "./zobrist";
 
 export const MATE = 1_000_000;
@@ -31,6 +33,9 @@ export interface SearchResult {
   score: number;
   stats: SearchStats;
 }
+
+const ABORT_SEARCH = Symbol("abort-search");
+const ABORT_CHECK_INTERVAL = 128;
 
 /** Order moves: TT-best > immediate wins > neutral > self-3 last */
 function orderMoves(
@@ -67,6 +72,7 @@ export function search(
   const nowFn = opts.now ?? Date.now;
   const start = nowFn();
   const timeBudget = opts.timeBudgetMs ?? Infinity;
+  const deadline = start + timeBudget;
   const signal = opts.signal;
   const tt = opts.useTT ? new TranspositionTable() : null;
 
@@ -82,17 +88,41 @@ export function search(
     };
   }
 
-  // Depth-1 fallback: pick a non-loss move if possible
-  const fallback = allLegalMoves.find((m) => {
+  const legalSet = new Set(allLegalMoves);
+  const requestedRootMoves = opts.rootMoves?.filter((m) => legalSet.has(m));
+  const rootMoves =
+    requestedRootMoves !== undefined && requestedRootMoves.length > 0
+      ? [...new Set(requestedRootMoves)]
+      : allLegalMoves;
+  const rootMoveSet = new Set(rootMoves);
+
+  // Depth-1 fallback: pick a non-loss root candidate if possible
+  const fallback = rootMoves.find((m) => {
     const v = board.apply(m, toMove);
     board.undo();
     return v !== "loss";
-  }) ?? allLegalMoves[0]!;
+  }) ?? rootMoves[0]!;
 
   let bestMoveIndex = fallback;
   let bestScore = -(MATE * 2);
 
-  const rootHash = tt ? computeHash(board, toMove) : 0;
+  if (signal?.aborted) {
+    return {
+      moveIndex: bestMoveIndex,
+      score: bestScore,
+      stats: { depthReached: 0, nodes: 0, elapsedMs: nowFn() - start },
+    };
+  }
+
+  const rootHash = tt ? computeHashPair(board, toMove) : { key: 0, lock: 0 };
+
+  function isExpired(): boolean {
+    return signal?.aborted === true || nowFn() >= deadline;
+  }
+
+  function checkAbort(): void {
+    if (isExpired()) throw ABORT_SEARCH;
+  }
 
   // ---- inner negamax ----
   function negamax(
@@ -102,12 +132,14 @@ export function search(
     beta: number,
     ply: number,
     h: number,
+    lock: number,
   ): number {
     totalNodes++;
+    if (totalNodes % ABORT_CHECK_INTERVAL === 0) checkAbort();
 
     // TT lookup
     if (tt) {
-      const entry = tt.get(h);
+      const entry = tt.get(h, lock);
       if (entry !== undefined && entry.depth >= depth) {
         if (entry.flag === "exact") return entry.score;
         if (entry.flag === "lower") alpha = Math.max(alpha, entry.score);
@@ -121,7 +153,7 @@ export function search(
     const moves = board.legalMoves();
     if (moves.length === 0) return 0; // full board = draw
 
-    const ttBest = tt ? tt.get(h)?.bestMoveIndex : undefined;
+    const ttBest = tt ? tt.get(h, lock)?.bestMoveIndex : undefined;
     const ordered = orderMoves(board, player, moves, ttBest);
 
     let best = -(MATE * 2);
@@ -133,21 +165,33 @@ export function search(
       const childH = tt
         ? ((h ^ zobristKey(move, player) ^ SIDE_TO_MOVE_KEY) >>> 0)
         : 0;
+      const childLock = tt
+        ? ((lock ^ zobristLock(move, player) ^ SIDE_TO_MOVE_LOCK) >>> 0)
+        : 0;
 
       const verdict = board.apply(move, player);
       let score: number;
-
-      if (verdict === "win") {
-        score = MATE - ply;
-      } else if (verdict === "loss") {
-        score = -(MATE - ply);
-      } else if (board.emptyCount === 0) {
-        score = 0;
-      } else {
-        score = -negamax(opp, depth - 1, -beta, -alpha, ply + 1, childH);
+      try {
+        if (verdict === "win") {
+          score = MATE - ply;
+        } else if (verdict === "loss") {
+          score = -(MATE - ply);
+        } else if (board.emptyCount === 0) {
+          score = 0;
+        } else {
+          score = -negamax(
+            opp,
+            depth - 1,
+            -beta,
+            -alpha,
+            ply + 1,
+            childH,
+            childLock,
+          );
+        }
+      } finally {
+        board.undo();
       }
-
-      board.undo();
 
       if (score > best) {
         best = score;
@@ -162,6 +206,7 @@ export function search(
         best <= origAlpha ? "upper" : best >= beta ? "lower" : "exact";
       tt.set(h, {
         key: h,
+        lock,
         depth,
         score: best,
         flag,
@@ -172,14 +217,12 @@ export function search(
     return best;
   }
 
-  // ---- iterative deepening ----
-  const rootMoves = opts.rootMoves ?? allLegalMoves;
-
   for (let depth = 1; depth <= opts.maxDepth; depth++) {
-    if (nowFn() - start > timeBudget) break;
-    if (signal?.aborted) break;
+    if (isExpired()) break;
 
-    const ttBest = tt ? tt.get(rootHash)?.bestMoveIndex : undefined;
+    const ttBest = tt
+      ? tt.get(rootHash.key, rootHash.lock)?.bestMoveIndex
+      : undefined;
     const ordered = orderMoves(board, toMove, rootMoves, ttBest);
 
     let iterBest = -(MATE * 2);
@@ -190,29 +233,50 @@ export function search(
     const opp = (1 - toMove) as Player;
 
     for (const move of ordered) {
-      if (nowFn() - start > timeBudget || signal?.aborted) {
+      if (isExpired()) {
         iterComplete = false;
         break;
       }
 
       const childH = tt
-        ? ((rootHash ^ zobristKey(move, toMove) ^ SIDE_TO_MOVE_KEY) >>> 0)
+        ? ((rootHash.key ^ zobristKey(move, toMove) ^ SIDE_TO_MOVE_KEY) >>> 0)
+        : 0;
+      const childLock = tt
+        ? ((rootHash.lock ^ zobristLock(move, toMove) ^ SIDE_TO_MOVE_LOCK) >>>
+          0)
         : 0;
 
-      const verdict = board.apply(move, toMove);
       let score: number;
-
-      if (verdict === "win") {
-        score = MATE;
-      } else if (verdict === "loss") {
-        score = -MATE;
-      } else if (board.emptyCount === 0) {
-        score = 0;
-      } else {
-        score = -negamax(opp, depth - 1, -iterBeta, -iterAlpha, 1, childH);
+      try {
+        const verdict = board.apply(move, toMove);
+        try {
+          if (verdict === "win") {
+            score = MATE;
+          } else if (verdict === "loss") {
+            score = -MATE;
+          } else if (board.emptyCount === 0) {
+            score = 0;
+          } else {
+            score = -negamax(
+              opp,
+              depth - 1,
+              -iterBeta,
+              -iterAlpha,
+              1,
+              childH,
+              childLock,
+            );
+          }
+        } finally {
+          board.undo();
+        }
+      } catch (err) {
+        if (err === ABORT_SEARCH) {
+          iterComplete = false;
+          break;
+        }
+        throw err;
       }
-
-      board.undo();
 
       if (score > iterBest) {
         iterBest = score;
@@ -227,11 +291,11 @@ export function search(
       depthReached = depth;
     }
 
-    if (Math.abs(iterBest) >= MATE / 2) break; // found a forced outcome
+    if (iterComplete && Math.abs(iterBest) >= MATE / 2) break; // found a forced outcome
   }
 
-  // Ensure we always have a legal move
-  if (!allLegalMoves.includes(bestMoveIndex)) {
+  // Ensure we always have a root candidate
+  if (!rootMoveSet.has(bestMoveIndex)) {
     bestMoveIndex = fallback;
   }
 

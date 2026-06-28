@@ -50,6 +50,10 @@ export function chooseMove(
   difficulty: Difficulty,
   deps?: ChooseDeps,
 ): MoveChoice {
+  if (state.status.kind !== "in_progress") {
+    throw new Error("chooseMove called on a terminal position");
+  }
+
   const config: DifficultyConfig = DIFFICULTIES[difficulty];
   const randomFn = deps?.random ?? Math.random;
   const nowFn = deps?.now ?? Date.now;
@@ -126,7 +130,8 @@ export function chooseMove(
     rootMoves: candidates,
   });
 
-  const chosenIndex = legalMoves.includes(result.moveIndex)
+  const candidateSet = new Set(candidates);
+  const chosenIndex = candidateSet.has(result.moveIndex)
     ? result.moveIndex
     : (candidates[0] ?? legalMoves[0]!);
 

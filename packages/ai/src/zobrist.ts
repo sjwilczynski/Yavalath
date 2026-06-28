@@ -5,53 +5,82 @@ import type { SearchBoard } from "./searchBoard";
 // Fixed seed for reproducible keys across all searches
 const SEED = 0x9e3779b9;
 
-// Maximum board size for a radius-4 board: (3*4*(4+1)+1) = 61 cells
-// Allocate generously for any radius ≤ 8
-const MAX_CELLS = 256;
+// Precomputed on demand for the actual board size being searched.
+const KEYS: Array<[number, number]> = [];
+const LOCKS: Array<[number, number]> = [];
+const keyRng = mulberry32(SEED);
+const lockRng = mulberry32(SEED ^ 0xa5a5_a5a5);
 
-// Precomputed Zobrist keys: KEYS[cellIndex][player]
-const KEYS: ReadonlyArray<readonly [number, number]> = (() => {
-  const rng = mulberry32(SEED);
-  const out: [number, number][] = [];
-  for (let i = 0; i < MAX_CELLS; i++) {
-    const k0 = (rng() * 0x1_0000_0000) >>> 0;
-    const k1 = (rng() * 0x1_0000_0000) >>> 0;
-    out.push([k0, k1]);
+function nextNonzero(rng: () => number): number {
+  const n = (rng() * 0x1_0000_0000) >>> 0;
+  return n === 0 ? 0x8000_0000 : n;
+}
+
+function ensureKeys(count: number): void {
+  if (KEYS.length >= count) return;
+
+  while (KEYS.length < count) {
+    KEYS.push([nextNonzero(keyRng), nextNonzero(keyRng)]);
+    LOCKS.push([nextNonzero(lockRng), nextNonzero(lockRng)]);
   }
-  return out;
-})();
+}
 
 // XOR'd into hash when player 1 is to move (side-to-move key)
 export const SIDE_TO_MOVE_KEY: number = (() => {
   const rng = mulberry32(SEED + 1);
-  return (rng() * 0x1_0000_0000) >>> 0;
+  return nextNonzero(rng);
+})();
+
+export const SIDE_TO_MOVE_LOCK: number = (() => {
+  const rng = mulberry32((SEED + 1) ^ 0xa5a5_a5a5);
+  return nextNonzero(rng);
 })();
 
 /** Returns the Zobrist key for a stone of `player` at board `index`. */
 export function zobristKey(index: number, player: Player): number {
-  const entry = KEYS[index];
-  if (entry === undefined) return 0;
+  ensureKeys(index + 1);
+  const entry = KEYS[index]!;
   return entry[player];
 }
 
+/** Returns the independent Zobrist lock for a stone of `player` at board `index`. */
+export function zobristLock(index: number, player: Player): number {
+  ensureKeys(index + 1);
+  const entry = LOCKS[index]!;
+  return entry[player];
+}
+
+export interface HashPair {
+  key: number;
+  lock: number;
+}
+
 /**
- * Compute the full Zobrist hash of `board` with `toMove` to move.
+ * Compute the full Zobrist primary key and independent lock of `board`.
  * O(cellCount) — intended for use at the search root only.
  */
-export function hash(board: SearchBoard, toMove?: Player): number {
+export function hashPair(board: SearchBoard, toMove?: Player): HashPair {
   const n = board.cellCount;
-  let h = toMove === 1 ? SIDE_TO_MOVE_KEY : 0;
+  ensureKeys(n);
+  let key = toMove === 1 ? SIDE_TO_MOVE_KEY : 0;
+  let lock = toMove === 1 ? SIDE_TO_MOVE_LOCK : 0;
   for (let i = 0; i < n; i++) {
     const p = board.getPlayerAt(i);
     if (p !== -1) {
-      h = (h ^ zobristKey(i, p)) >>> 0;
+      key = (key ^ zobristKey(i, p)) >>> 0;
+      lock = (lock ^ zobristLock(i, p)) >>> 0;
     }
   }
-  return h;
+  return { key, lock };
+}
+
+export function hash(board: SearchBoard, toMove?: Player): number {
+  return hashPair(board, toMove).key;
 }
 
 export interface TTEntry {
   key: number;
+  lock: number;
   depth: number;
   score: number;
   flag: "exact" | "lower" | "upper";
@@ -62,10 +91,9 @@ export interface TTEntry {
 export class TranspositionTable {
   private readonly table = new Map<number, TTEntry>();
 
-  get(key: number): TTEntry | undefined {
+  get(key: number, lock: number): TTEntry | undefined {
     const e = this.table.get(key);
-    // Validate key to guard against 32-bit hash collisions
-    return e !== undefined && e.key === key ? e : undefined;
+    return e !== undefined && e.key === key && e.lock === lock ? e : undefined;
   }
 
   set(key: number, entry: TTEntry): void {

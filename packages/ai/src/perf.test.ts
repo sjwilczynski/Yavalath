@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { applyMove, createGame } from "@yavalath/engine";
 import type { GameState } from "@yavalath/engine";
 import { chooseMove } from "./chooseMove";
+import { search } from "./search";
 import { SearchBoard } from "./searchBoard";
 
 function buildState(
@@ -47,18 +48,26 @@ describe("Task 7: performance guard", () => {
     );
   });
 
-  it("with a tiny time budget, still returns a legal move", () => {
-    // Inject a time budget so tiny the search is always pre-empted
-    const frozenNow = () => 0;
-    const result = chooseMove(MID_GAME_STATE, "expert", {
-      now: frozenNow,
-      timeBudgetMs: 1,
-      maxDepth: 1,
-    });
-    // Must return something legal
+  it("with a tiny time budget, returns a root candidate after mid-search expiry", () => {
     const board = SearchBoard.fromState(MID_GAME_STATE);
-    const legalIndices = board.legalMoves();
-    const resultIdx = board.axialToIndex(result.move);
-    expect(legalIndices).toContain(resultIdx);
+    const rootCandidate = board.legalMoves().find((move) => {
+      const verdict = board.apply(move, MID_GAME_STATE.toMove);
+      board.undo();
+      return verdict === "continue";
+    })!;
+    let reads = 0;
+    const expiringClock = () => (reads++ < 7 ? 0 : 2);
+
+    const result = search(board, MID_GAME_STATE.toMove, {
+      now: expiringClock,
+      timeBudgetMs: 1,
+      maxDepth: 3,
+      useTT: true,
+      rootMoves: [rootCandidate],
+    });
+
+    expect(result.moveIndex).toBe(rootCandidate);
+    expect(result.stats.depthReached).toBeLessThan(3);
+    expect(reads).toBeGreaterThan(7);
   });
 });

@@ -126,6 +126,67 @@ describe("search", () => {
     expect(legalSet.has(result.moveIndex)).toBe(true);
   });
 
+  it("uses rootMoves for the fallback when aborted before searching", () => {
+    const state = buildState([
+      { q: 0, r: 0 },
+      { q: 1, r: 0 },
+    ]);
+    const board = SearchBoard.fromState(state);
+    const legalMoves = board.legalMoves();
+    const rootMove = legalMoves[legalMoves.length - 1]!;
+
+    const result = search(board, 0, {
+      maxDepth: 4,
+      useTT: true,
+      now: frozenNow,
+      signal: { aborted: true },
+      rootMoves: [rootMove],
+    });
+
+    expect(result.moveIndex).toBe(rootMove);
+    expect(result.stats.depthReached).toBe(0);
+  });
+
+  it("does not commit a depth that expires inside negamax", () => {
+    const state = buildState([
+      { q: -2, r: 3 },
+      { q: -3, r: -1 },
+      { q: -4, r: 1 },
+      { q: -1, r: 4 },
+      { q: -4, r: 4 },
+      { q: 0, r: 3 },
+      { q: 0, r: -2 },
+      { q: -3, r: 0 },
+      { q: 2, r: -1 },
+      { q: -2, r: 1 },
+      { q: 1, r: -2 },
+      { q: -1, r: 2 },
+      { q: -1, r: -3 },
+      { q: -2, r: -1 },
+    ]);
+    const board = SearchBoard.fromState(state);
+    const rootMove = board.legalMoves().find((m) => {
+      const verdict = board.apply(m, state.toMove);
+      board.undo();
+      return verdict === "continue";
+    })!;
+
+    let reads = 0;
+    const expiringDuringDepth3 = () => (reads++ < 7 ? 0 : 2);
+
+    const result = search(board, state.toMove, {
+      maxDepth: 3,
+      timeBudgetMs: 1,
+      useTT: false,
+      now: expiringDuringDepth3,
+      rootMoves: [rootMove],
+    });
+
+    expect(result.moveIndex).toBe(rootMove);
+    expect(result.stats.depthReached).toBeLessThan(3);
+    expect(reads).toBeGreaterThan(7);
+  });
+
   it("returns a mate score and depthReached >= 1 on an immediate-win position", () => {
     const board = SearchBoard.fromState(WIN_THREAT_STATE);
     const result = search(board, 0, {
