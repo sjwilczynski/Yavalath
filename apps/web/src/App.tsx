@@ -1,5 +1,7 @@
 import Board from "./board/Board";
 import { useLocalGame } from "./game/useLocalGame";
+import Button from "./ui/Button";
+import ResultsDialog from "./ui/ResultsDialog";
 import TurnIndicator from "./ui/TurnIndicator";
 
 export default function App() {
@@ -20,6 +22,8 @@ export default function App() {
 
         <TurnIndicator state={state} />
 
+        <ResultsDialog status={state.status} onRestart={restart} />
+
         {/* Board */}
         <div className="w-full aspect-square bg-table rounded-xl flex items-center justify-center">
           <Board
@@ -31,19 +35,10 @@ export default function App() {
 
         {/* Controls */}
         <div className="flex gap-4">
-          <button
-            className="px-5 py-2 bg-cell text-table rounded-lg font-semibold hover:bg-cell-edge transition-colors"
-            onClick={restart}
-          >
-            New Game
-          </button>
-          <button
-            className="px-5 py-2 bg-cell text-table rounded-lg font-semibold hover:bg-cell-edge transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-            onClick={undo}
-            disabled={!canUndo}
-          >
+          <Button onClick={restart}>New Game</Button>
+          <Button onClick={undo} disabled={!canUndo}>
             Undo
-          </button>
+          </Button>
         </div>
       </div>
     </div>
