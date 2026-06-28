@@ -17,9 +17,45 @@ preserved on the `v1-legacy` branch.
 - `packages/engine` — `@yavalath/engine`: pure, dependency-free rules engine
   (board geometry, legal moves, win/loss/draw detection). Reused by the client
   AI and the (future) Convex backend.
+- `packages/ai` — `@yavalath/ai`: pure AI package. Negamax + alpha-beta +
+  iterative deepening + Zobrist transposition table. Exports `chooseMove(state,
+  difficulty)` with three tuned difficulty levels and a guaranteed competence
+  floor (always takes a winning 4-in-a-row; never self-3 unless every move
+  loses).
 - `apps/web` — `@yavalath/web`: React 19 + Vite + Tailwind v4 app. SVG board with
-  beveled hex tiles, the Warm Tabletop theme, CSS animations, and local
-  pass-and-play (undo + `localStorage` resume).
+  beveled hex tiles, the Warm Tabletop theme, CSS animations, local
+  pass-and-play (undo + `localStorage` resume), and an **AI opponent**.
+
+## AI opponent
+
+The app lets you play against a computer opponent at three difficulty levels.
+Select **vs AI** in the opponent picker, choose a level, then play as Green (P0).
+Orange (P1) is the AI.
+
+| Level   | Search depth | Time budget | Notes                                    |
+|---------|-------------|-------------|------------------------------------------|
+| Casual  | 2 ply        | 150 ms      | 35 % blunder rate; can miss easy blocks  |
+| Skilled | 4 ply        | 500 ms      | Always blocks your immediate win threats |
+| Expert  | 8 ply        | 1200 ms     | Transposition table; rarely loses        |
+
+**Competence floor** (all levels): the AI always takes an immediate winning
+4-in-a-row and never deliberately completes its own losing 3-in-a-row (unless
+every legal move would lose). Skilled and Expert additionally guarantee they
+block any move that would let you win immediately next turn.
+
+**Web Worker + cancellation**: the search runs in a dedicated `module` Web Worker
+so the UI thread is never blocked. Each `think()` call carries a monotonically
+increasing `requestId`; results for superseded requests are silently dropped.
+Changing difficulty or starting a new game cancels the in-flight search
+immediately via a cooperative `{ aborted }` signal.
+
+**Local stats**: win/loss/draw counts are persisted to
+`localStorage["yavalath:aistats:v1"]`. Corrupt data is detected and silently
+reset to zero.
+
+**Dev insight panel**: in development builds (`import.meta.env.DEV`) the UI
+shows an **AI insights** toggle that reveals the last move's decision reason,
+search depth reached, nodes visited, and elapsed time.
 
 ## Development
 
