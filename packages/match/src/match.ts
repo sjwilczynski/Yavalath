@@ -10,6 +10,11 @@ export interface CreateMatchOptions {
   readonly now: number;
 }
 
+export interface RematchDeps {
+  readonly id: string;
+  readonly now: number;
+}
+
 function otherPlayer(player: Player): Player {
   return player === 0 ? 1 : 0;
 }
@@ -74,19 +79,21 @@ export function applyMoveCommand(
   cmd: MoveCommand,
   now: number,
 ): Result<Match, MoveError> {
+  const recorded = match.moves[cmd.expectedPly];
+  const isExactReplay =
+    cmd.expectedPly !== match.ply &&
+    recorded !== undefined &&
+    recorded.seat === cmd.seat &&
+    sameMove(recorded.move, cmd.move);
+  if (isExactReplay) {
+    return ok(match);
+  }
+
   if (match.status.kind !== "in_progress") {
     return err("game_finished");
   }
 
   if (cmd.expectedPly !== match.ply) {
-    const recorded = match.moves[cmd.expectedPly];
-    if (
-      recorded !== undefined &&
-      recorded.seat === cmd.seat &&
-      sameMove(recorded.move, cmd.move)
-    ) {
-      return ok(match);
-    }
     return err("stale_ply");
   }
 
@@ -119,4 +126,40 @@ export function deriveResult(match: Match): MatchResult {
     throw new Error("Cannot derive a result for an in-progress match");
   }
   return result;
+}
+
+export function rematch(
+  match: Match,
+  deps: RematchDeps,
+): Result<Match, "not_finished"> {
+  if (match.status.kind === "in_progress") {
+    return err("not_finished");
+  }
+  const game = createGame();
+  return ok({
+    id: deps.id,
+    roomCode: match.roomCode,
+    seats: {
+      a: {
+        seat: "a",
+        player: otherPlayer(match.seats.a.player),
+        userId: match.seats.a.userId,
+      },
+      b: {
+        seat: "b",
+        player: otherPlayer(match.seats.b.player),
+        userId: match.seats.b.userId,
+      },
+    },
+    game,
+    ply: 0,
+    moves: [],
+    status: getStatus(game),
+    createdAt: deps.now,
+    lastMoveAt: deps.now,
+  });
+}
+
+export function isAbandoned(match: Match, now: number, ttlMs: number): boolean {
+  return match.status.kind === "in_progress" && now - match.lastMoveAt > ttlMs;
 }

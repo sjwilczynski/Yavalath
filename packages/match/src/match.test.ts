@@ -1,7 +1,13 @@
 import { applyMove, createGame } from "@yavalath/engine";
 import type { Axial } from "@yavalath/engine";
 import { describe, expect, it } from "vitest";
-import { applyMoveCommand, createMatch, deriveResult } from "./match";
+import {
+  applyMoveCommand,
+  createMatch,
+  deriveResult,
+  isAbandoned,
+  rematch,
+} from "./match";
 import type { Match, MoveError, Result, Seat } from "./types";
 
 function newMatch(): Match {
@@ -111,6 +117,27 @@ describe("match reducer", () => {
     );
   });
 
+  it("treats an exact replay of the game-ending move as idempotent", () => {
+    let match = newMatch();
+    match = play(match, "a", { q: 0, r: 0 });
+    match = play(match, "b", { q: 0, r: 1 });
+    match = play(match, "a", { q: 2, r: 0 });
+    match = play(match, "b", { q: -1, r: -1 });
+    match = play(match, "a", { q: 3, r: 0 });
+    match = play(match, "b", { q: 1, r: -2 });
+    const winningCommand = { seat: "a" as const, move: { q: 1, r: 0 }, expectedPly: match.ply };
+    const finished = expectOk(applyMoveCommand(match, winningCommand, 3000));
+
+    const replay = applyMoveCommand(finished, winningCommand, 3100);
+
+    expect(replay).toEqual({ ok: true, value: finished });
+    if (replay.ok) {
+      expect(replay.value).toBe(finished);
+      expect(replay.value.ply).toBe(7);
+      expect(replay.value.status.kind).toBe("win");
+    }
+  });
+
   it("maps an exactly-three engine loss to loser and winner seats", () => {
     let match = newMatch();
     match = play(match, "a", { q: 0, r: 0 });
@@ -145,5 +172,54 @@ describe("match reducer", () => {
     expect(match.game).toEqual(engine);
     expect(match.status).toEqual(engine.status);
     expect(match.ply).toBe(moves.length);
+  });
+
+  it("creates a rematch in the same room with colours swapped", () => {
+    let finished = newMatch();
+    finished = play(finished, "a", { q: 0, r: 0 });
+    finished = play(finished, "b", { q: 0, r: 1 });
+    finished = play(finished, "a", { q: 1, r: 0 });
+    finished = play(finished, "b", { q: -1, r: -1 });
+    finished = play(finished, "a", { q: 2, r: 0 });
+
+    const next = expectOk(rematch(finished, { id: "match-2", now: 5000 }));
+
+    expect(next.id).toBe("match-2");
+    expect(next.roomCode).toBe(finished.roomCode);
+    expect(next.seats.a).toEqual({ seat: "a", player: 1, userId: "alice" });
+    expect(next.seats.b).toEqual({ seat: "b", player: 0, userId: "bob" });
+    expect(next.ply).toBe(0);
+    expect(next.moves).toEqual([]);
+    expect(next.status.kind).toBe("in_progress");
+    expect(next.createdAt).toBe(5000);
+    expect(next.lastMoveAt).toBe(5000);
+    expectErr(
+      applyMoveCommand(next, { seat: "a", move: { q: 0, r: 0 }, expectedPly: 0 }, 5100),
+      "out_of_turn",
+    );
+    expectOk(applyMoveCommand(next, { seat: "b", move: { q: 0, r: 0 }, expectedPly: 0 }, 5100));
+  });
+
+  it("rejects rematch from an in-progress match", () => {
+    expect(rematch(newMatch(), { id: "match-2", now: 5000 })).toEqual({
+      ok: false,
+      error: "not_finished",
+    });
+  });
+
+  it("detects abandonment only after the TTL for in-progress matches", () => {
+    const match = play(newMatch(), "a", { q: 0, r: 0 });
+
+    expect(isAbandoned(match, match.lastMoveAt + 999, 1000)).toBe(false);
+    expect(isAbandoned(match, match.lastMoveAt + 1000, 1000)).toBe(false);
+    expect(isAbandoned(match, match.lastMoveAt + 1001, 1000)).toBe(true);
+
+    let finished = match;
+    finished = play(finished, "b", { q: 0, r: 1 });
+    finished = play(finished, "a", { q: 1, r: 0 });
+    finished = play(finished, "b", { q: -1, r: -1 });
+    finished = play(finished, "a", { q: 2, r: 0 });
+    expect(finished.status.kind).toBe("loss");
+    expect(isAbandoned(finished, finished.lastMoveAt + 1001, 1000)).toBe(false);
   });
 });
