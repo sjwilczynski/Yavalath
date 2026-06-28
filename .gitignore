@@ -1,3 +1,6 @@
-node_modules/
-.vscode/*
 .superpowers/
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.DS_Store
