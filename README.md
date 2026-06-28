@@ -1,9 +1,29 @@
 # Yavalath
 
-One of the coolest project on my studies - game Yavalath in javascipt made for the **Selected Areas of Practical Software Development** lecture.
+A modern, browser-based implementation of **Yavalath** — a two-player abstract
+strategy game on a 61-cell hexagonal board.
 
-You can check it out [here](http://mysterious-woodland-15958.herokuapp.com/ "Link to the game").
+> Place a stone each turn. Make **four or more in a row to win**, but making
+> **exactly three in a row loses**. Fill the board with no line and it's a draw.
 
-In order to play the game you have to create an account, login, enter any of the free rooms and wait for your opponent to join. After some games you can also check your statistics.
+## Status
 
-If you don't know the game itself, you can find the description [here](https://boardgamegeek.com/blogpost/2814/yavalath-evolutionary-game-design "Game description, rules and common strategies").
+Rewrite in progress. See the design spec and implementation plans in
+[`docs/superpowers/`](docs/superpowers/). The legacy 2016 implementation is
+preserved on the `v1-legacy` branch.
+
+## Monorepo layout
+
+- `packages/engine` — `@yavalath/engine`: pure, dependency-free rules engine
+  (board geometry, legal moves, win/loss/draw detection). Reused by the client
+  AI and the (future) Convex backend.
+
+## Development
+
+This repo uses [Bun](https://bun.sh).
+
+```bash
+bun install      # install dependencies
+bun run ci       # typecheck + lint + test (what CI runs)
+bun run test     # run the test suite once
+```

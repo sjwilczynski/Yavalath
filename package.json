@@ -1,26 +1,22 @@
 {
-  "name": "socket1",
-  "version": "1.0.0",
-  "description": "",
-  "engines": {
-    "node": "7.10.1"
-  },
-  "main": "app.js",
+  "name": "yavalath",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*", "apps/*"],
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "node app.js"
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "ci": "bun run typecheck && bun run lint && bun run test"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "dependencies": {
-    "body-parser": "^1.15.2",
-    "cookie-parser": "^1.4.3",
-    "express": "^4.14.0",
-    "heroku": "^0.2.0",
-    "pg-promise": "^5.5.2",
-    "socket.io": "^1.7.2",
-    "ejs": "^2.6.1",
-    "path": "^0.12.7"
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.0.1",
+    "esbuild": "^0.28.1",
+    "eslint": "^10.6.0",
+    "prettier": "^3.9.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.62.0",
+    "vitest": "^3"
   }
 }
