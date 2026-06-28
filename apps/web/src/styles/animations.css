@@ -67,6 +67,9 @@
   fill: var(--color-legal);
   cursor: pointer;
 }
+.legal:active {
+  opacity: 0.8;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .stone,
@@ -75,5 +78,8 @@
   .win-cell,
   .loss-cell {
     animation: none !important;
+  }
+  .legal:active {
+    opacity: 1;
   }
 }

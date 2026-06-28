@@ -59,3 +59,33 @@ const lossLineState = (() => {
 export const LossLine: Story = {
   render: () => <Board state={lossLineState} />,
 };
+
+// ── Win-line board ───────────────────────────────────────────────────────────
+
+const winLineState = (() => {
+  let s = createGame();
+  s = applyMove(s, { q: 0, r: 0 }); // P0
+  s = applyMove(s, { q: 0, r: 2 }); // P1
+  s = applyMove(s, { q: 1, r: 0 }); // P0
+  s = applyMove(s, { q: 0, r: 3 }); // P1
+  s = applyMove(s, { q: 3, r: 0 }); // P0 — skips q:2
+  s = applyMove(s, { q: 1, r: 3 }); // P1
+  s = applyMove(s, { q: 2, r: 0 }); // P0 → 4 in a row → win
+  return s;
+})();
+
+export const WinLine: Story = {
+  render: () => <Board state={winLineState} />,
+};
+
+// ── Fresh stone ──────────────────────────────────────────────────────────────
+
+const freshStoneState = (() => {
+  let s = createGame();
+  s = applyMove(s, { q: 0, r: 0 }); // P0
+  return s;
+})();
+
+export const FreshStone: Story = {
+  render: () => <Board state={freshStoneState} lastMove={{ q: 0, r: 0 }} />,
+};

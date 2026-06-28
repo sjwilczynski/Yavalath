@@ -87,4 +87,44 @@ describe("Board", () => {
     fireEvent.click(occupiedG);
     expect(onSelect).not.toHaveBeenCalled();
   });
+
+  it("last-move piece has last-move class and ring has last-ring class", () => {
+    let state = createGame();
+    state = applyMove(state, { q: 0, r: 0 }); // P0
+    state = applyMove(state, { q: 1, r: 1 }); // P1
+
+    const { container } = render(
+      <Board state={state} lastMove={{ q: 0, r: 0 }} />,
+    );
+
+    const lastCellG = container.querySelector('[data-cell="0,0"]')!;
+    const piece = lastCellG.querySelector('[data-testid="hex-piece"]');
+    expect(piece).toHaveClass("last-move");
+
+    const ring = lastCellG.querySelector(".last-ring");
+    expect(ring).toBeInTheDocument();
+  });
+
+  it("applies win-cell class to cells on the win line", () => {
+    // P0 wins with 4 in a row (skips q:2, then fills it)
+    let state = createGame();
+    state = applyMove(state, { q: 0, r: 0 }); // P0
+    state = applyMove(state, { q: 0, r: 2 }); // P1
+    state = applyMove(state, { q: 1, r: 0 }); // P0
+    state = applyMove(state, { q: 0, r: 3 }); // P1
+    state = applyMove(state, { q: 3, r: 0 }); // P0
+    state = applyMove(state, { q: 1, r: 3 }); // P1
+    state = applyMove(state, { q: 2, r: 0 }); // P0 → 4 in a row → win
+
+    expect(state.status.kind).toBe("win");
+    const winStatus = state.status as Extract<Status, { kind: "win" }>;
+
+    const { container } = render(<Board state={state} />);
+    for (const cell of winStatus.line) {
+      const cellG = container.querySelector(`[data-cell="${cellKey(cell)}"]`);
+      expect(cellG).not.toBeNull();
+      const poly = cellG!.querySelector('[data-testid="hex-cell"]');
+      expect(poly).toHaveClass("win-cell");
+    }
+  });
 });
