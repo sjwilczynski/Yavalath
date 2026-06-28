@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+@theme {
+  /* surface: wood/felt table */
+  --color-table: #2b211a; /* deep wood frame */
+  --color-felt: #355e4a; /* felt playing surface (muted green) */
+  --color-cell: #e8d8be; /* empty hex tile (warm bone) */
+  --color-cell-edge: #cdb892; /* tile bevel edge */
+
+  /* players */
+  --color-p0: #3f8a63; /* green stone */
+  --color-p0-hi: #69b98c; /* green bevel highlight */
+  --color-p0-lo: #2c6347; /* green bevel shadow */
+  --color-p1: #d36f2f; /* orange stone */
+  --color-p1-hi: #ef9a5f;
+  --color-p1-lo: #a8521d;
+
+  /* feedback */
+  --color-legal: #f4ead2; /* hover affordance on empty legal cell */
+  --color-last: #f0c419; /* last-move ring */
+  --color-win: #ffe066; /* winning-line glow */
+  --color-loss: #c0392b; /* losing-line glow */
+}

@@ -1,0 +1,66 @@
+@keyframes stone-pop {
+  0% {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+  70% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes last-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-1.5%);
+  }
+}
+@keyframes ring-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes win-glow {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 0 var(--color-win));
+  }
+  50% {
+    filter: drop-shadow(0 0 6px var(--color-win));
+  }
+}
+.stone {
+  animation: stone-pop 220ms ease-out both;
+  transform-origin: center;
+}
+.last-move {
+  animation: last-bob 1.8s ease-in-out infinite;
+}
+.last-ring {
+  animation: ring-pulse 1.8s ease-in-out infinite;
+}
+.win-cell {
+  animation: win-glow 1.2s ease-in-out infinite;
+}
+.legal:hover {
+  fill: var(--color-legal);
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stone,
+  .last-move,
+  .last-ring,
+  .win-cell {
+    animation: none !important;
+  }
+}
