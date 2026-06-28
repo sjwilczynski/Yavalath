@@ -12,6 +12,8 @@
     "@radix-ui/react-dialog": "^1",
     "@yavalath/ai": "workspace:*",
     "@yavalath/engine": "workspace:*",
+    "@yavalath/match": "workspace:*",
+    "convex": "^1.42.0",
     "react": "^19",
     "react-dom": "^19"
   },

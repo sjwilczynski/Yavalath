@@ -4,7 +4,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 
 export default tseslint.config(
-  { ignores: ["**/node_modules/**", "**/dist/**", "**/coverage/**", ".superpowers/**"] },
+  { ignores: ["**/node_modules/**", "**/dist/**", "**/coverage/**", ".superpowers/**", "apps/web/convex/_generated/**"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
