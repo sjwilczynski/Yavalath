@@ -8,3 +8,4 @@ export type {
   Seat,
   SeatAssignment,
 } from "./types";
+export { generateRoomCode, isValidRoomCode } from "./roomCode";
