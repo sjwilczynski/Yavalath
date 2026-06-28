@@ -101,6 +101,7 @@ export function useVsAiGame(
 
     const serialized = serialize(state);
     const ply = state.history.length;
+    const historyKeys = serialized.history.map((cell) => cellKey(cell));
 
     client
       .think({
@@ -112,10 +113,16 @@ export function useVsAiGame(
       .then((result) => {
         if (cancelled) return;
         setThinking(false);
+        if (result.gameId !== currentGameId || result.ply !== ply) return;
         setSlice((prev) => {
           if (
+            gameIdRef.current !== currentGameId ||
             prev.state.status.kind !== "in_progress" ||
-            prev.state.toMove !== aiPlayer
+            prev.state.toMove !== aiPlayer ||
+            prev.state.history.length !== historyKeys.length ||
+            prev.state.history.some(
+              (cell, index) => cellKey(cell) !== historyKeys[index],
+            )
           )
             return prev;
           const next = applyMove(prev.state, result.move);

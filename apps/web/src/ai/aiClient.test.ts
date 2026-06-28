@@ -29,10 +29,20 @@ function createFakeWorker(): WorkerLike & {
   return worker;
 }
 
+function createFakeWorkerFactory() {
+  const workers: Array<ReturnType<typeof createFakeWorker>> = [];
+  const factory = vi.fn(() => {
+    const worker = createFakeWorker();
+    workers.push(worker);
+    return worker;
+  });
+  return { factory, workers };
+}
+
 describe("aiClient", () => {
   it("resolves think() when the worker returns a result with the latest requestId", async () => {
-    const fake = createFakeWorker();
-    const client = createAiClient(() => fake);
+    const { factory, workers } = createFakeWorkerFactory();
+    const client = createAiClient(factory);
 
     const thinkPromise = client.think({
       gameId: 1,
@@ -42,16 +52,16 @@ describe("aiClient", () => {
     });
 
     // Worker replies with requestId=1
-    fake.simulateMessage(makeResult(1));
+    workers[0]!.simulateMessage(makeResult(1));
 
     const result = await thinkPromise;
     expect(result.requestId).toBe(1);
     expect(result.move).toEqual({ q: 0, r: 0 });
   });
 
-  it("drops a late result for a superseded requestId", async () => {
-    const fake = createFakeWorker();
-    const client = createAiClient(() => fake);
+  it("terminates and recreates the worker when a request is superseded", async () => {
+    const { factory, workers } = createFakeWorkerFactory();
+    const client = createAiClient(factory);
 
     // First think — requestId=1
     const first = client.think({
@@ -74,11 +84,14 @@ describe("aiClient", () => {
       difficulty: "casual",
     });
 
-    // Late result for requestId=1 — must be dropped
-    fake.simulateMessage(makeResult(1));
+    expect(workers[0]!.terminate).toHaveBeenCalledTimes(1);
+    expect(workers).toHaveLength(2);
 
-    // Result for requestId=2 arrives
-    fake.simulateMessage(makeResult(2));
+    // Late result from the terminated worker — must be dropped
+    workers[0]!.simulateMessage(makeResult(1));
+
+    // Result for requestId=2 arrives from the replacement worker
+    workers[1]!.simulateMessage(makeResult(2));
 
     const result = await second;
     expect(result.requestId).toBe(2);
@@ -88,9 +101,9 @@ describe("aiClient", () => {
     expect(firstRejected).toBe(true);
   });
 
-  it("cancel() posts a cancel message and the pending think does not resolve", async () => {
-    const fake = createFakeWorker();
-    const client = createAiClient(() => fake);
+  it("cancel() terminates and recreates the worker and the pending think does not resolve", async () => {
+    const { factory, workers } = createFakeWorkerFactory();
+    const client = createAiClient(factory);
 
     const thinkPromise = client.think({
       gameId: 1,
@@ -122,12 +135,22 @@ describe("aiClient", () => {
     expect((rejectedWith as Error).message).toBe("cancelled");
 
     // A cancel message was posted
-    expect(fake.postMessage).toHaveBeenCalledWith(
+    expect(workers[0]!.postMessage).toHaveBeenCalledWith(
       expect.objectContaining({ type: "cancel" }),
     );
+    expect(workers[0]!.terminate).toHaveBeenCalledTimes(1);
+    expect(workers).toHaveLength(2);
 
-    // Any late result from the worker is now ignored
-    fake.simulateMessage(makeResult(1));
-    // No additional resolution — already rejected
+    // Any late result from the terminated worker is now ignored
+    workers[0]!.simulateMessage(makeResult(1));
+
+    const next = client.think({
+      gameId: 1,
+      ply: 1,
+      state: {} as never,
+      difficulty: "casual",
+    });
+    workers[1]!.simulateMessage(makeResult(2));
+    await expect(next).resolves.toMatchObject({ requestId: 2 });
   });
 });

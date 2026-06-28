@@ -20,37 +20,59 @@ export interface AiClient {
 }
 
 export function createAiClient(workerFactory?: () => WorkerLike): AiClient {
-  const worker: WorkerLike = workerFactory
-    ? workerFactory()
-    : (new Worker(new URL("./worker.ts", import.meta.url), {
-        type: "module",
-      }) as WorkerLike);
-
   let latestRequestId = 0;
   let pendingResolve: ((result: ThinkResult) => void) | null = null;
   let pendingReject: ((reason: unknown) => void) | null = null;
 
-  worker.onmessage = (event: MessageEvent) => {
-    const msg = event.data as ThinkResult;
-    if (msg.type === "result" && msg.requestId === latestRequestId) {
-      if (pendingResolve) {
-        const resolve = pendingResolve;
-        pendingResolve = null;
-        pendingReject = null;
-        resolve(msg);
+  function makeWorker(): WorkerLike {
+    return workerFactory
+      ? workerFactory()
+      : (new Worker(new URL("./worker.ts", import.meta.url), {
+          type: "module",
+        }) as WorkerLike);
+  }
+
+  let worker: WorkerLike = makeWorker();
+
+  function attachMessageHandler(target: WorkerLike): void {
+    target.onmessage = (event: MessageEvent) => {
+      const msg = event.data as ThinkResult;
+      if (msg.type === "result" && msg.requestId === latestRequestId) {
+        if (pendingResolve) {
+          const resolve = pendingResolve;
+          pendingResolve = null;
+          pendingReject = null;
+          resolve(msg);
+        }
       }
+      // Stale results (requestId mismatch) are silently dropped
+    };
+  }
+
+  function resetWorker(): void {
+    worker.onmessage = null;
+    worker.terminate();
+    worker = makeWorker();
+    attachMessageHandler(worker);
+  }
+
+  function rejectPending(message: string): void {
+    if (pendingReject) {
+      const reject = pendingReject;
+      pendingResolve = null;
+      pendingReject = null;
+      reject(new Error(message));
     }
-    // Stale results (requestId mismatch) are silently dropped
-  };
+  }
+
+  attachMessageHandler(worker);
 
   return {
     think(req) {
       // Supersede any in-flight think
       if (pendingReject) {
-        const reject = pendingReject;
-        pendingResolve = null;
-        pendingReject = null;
-        reject(new Error("superseded"));
+        rejectPending("superseded");
+        resetWorker();
       }
 
       const requestId = ++latestRequestId;
@@ -71,20 +93,19 @@ export function createAiClient(workerFactory?: () => WorkerLike): AiClient {
     },
 
     cancel() {
+      if (!pendingReject) return;
       const cancelMsg: CancelRequest = {
         type: "cancel",
         requestId: latestRequestId,
       };
       worker.postMessage(cancelMsg);
-      if (pendingReject) {
-        const reject = pendingReject;
-        pendingResolve = null;
-        pendingReject = null;
-        reject(new Error("cancelled"));
-      }
+      rejectPending("cancelled");
+      resetWorker();
     },
 
     terminate() {
+      rejectPending("terminated");
+      worker.onmessage = null;
       worker.terminate();
     },
   };

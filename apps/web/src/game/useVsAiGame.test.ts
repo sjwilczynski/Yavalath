@@ -11,12 +11,15 @@ beforeEach(() => {
   localStorage.clear();
 });
 
-function makeResult(move: { q: number; r: number }): ThinkResult {
+function makeResult(
+  move: { q: number; r: number },
+  overrides?: Partial<Pick<ThinkResult, "gameId" | "ply" | "requestId">>,
+): ThinkResult {
   return {
     type: "result",
-    requestId: 1,
-    gameId: 0,
-    ply: 0,
+    requestId: overrides?.requestId ?? 1,
+    gameId: overrides?.gameId ?? 0,
+    ply: overrides?.ply ?? 0,
     move,
     stats: { depthReached: 1, nodes: 1, elapsedMs: 1 },
     reason: "search",
@@ -24,10 +27,18 @@ function makeResult(move: { q: number; r: number }): ThinkResult {
 }
 
 function createStubClient(
-  thinkImpl: (req: unknown) => Promise<ThinkResult>,
+  thinkImpl: (req: Parameters<AiClient["think"]>[0]) => Promise<ThinkResult>,
+  echoRequest = true,
 ): AiClient {
   return {
-    think: vi.fn().mockImplementation(thinkImpl),
+    think: vi.fn().mockImplementation(
+      async (req: Parameters<AiClient["think"]>[0]) => {
+        const result = await thinkImpl(req);
+        return echoRequest
+          ? { ...result, gameId: req.gameId, ply: req.ply }
+          : result;
+      },
+    ),
     cancel: vi.fn(),
     terminate: vi.fn(),
   };
@@ -117,7 +128,11 @@ describe("useVsAiGame", () => {
       think: vi
         .fn()
         .mockReturnValueOnce(stalePromise) // first think (casual)
-        .mockResolvedValue(makeResult(freshMove)), // second think (expert)
+        .mockImplementation((req: Parameters<AiClient["think"]>[0]) =>
+          Promise.resolve(
+            makeResult(freshMove, { gameId: req.gameId, ply: req.ply }),
+          ),
+        ), // second think (expert)
       cancel: vi.fn(),
       terminate: vi.fn(),
     };
@@ -156,6 +171,46 @@ describe("useVsAiGame", () => {
 
     // The applied move should NOT be staleMove
     expect(result.current.lastMove).toEqual(freshMove);
+  });
+
+  it("ignores an AI result from the previous game after restart", async () => {
+    const resolvers: Array<(result: ThinkResult) => void> = [];
+    const client = createStubClient(
+      () =>
+        new Promise<ThinkResult>((resolve) => {
+          resolvers.push(resolve);
+        }),
+      false,
+    );
+
+    const { result } = renderHook(() =>
+      useVsAiGame("casual", { aiPlayer: 0, createClient: () => client }),
+    );
+
+    await waitFor(() => {
+      expect(client.think).toHaveBeenCalledTimes(1);
+    });
+
+    act(() => {
+      result.current.restart();
+    });
+
+    await waitFor(() => {
+      expect(client.think).toHaveBeenCalledTimes(2);
+    });
+
+    const staleMove = getLegalMoves(createGame())[0]!;
+    await act(async () => {
+      resolvers[1]!(
+        makeResult(staleMove, { gameId: 0, ply: 0, requestId: 2 }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(result.current.thinking).toBe(false);
+    });
+    expect(result.current.state.history).toHaveLength(0);
+    expect(result.current.lastMove).toBeUndefined();
   });
 
   it("stats increment on human win (AI 3-in-a-row)", async () => {
