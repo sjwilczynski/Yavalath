@@ -183,10 +183,12 @@ graph TD
 - **Chrome:** Tailwind + shadcn for header, controls, turn indicator, dialogs
   (new game, difficulty, results), toasts.
 
-## 6. Delivery Plan (small vertical milestones)
+## 6. Delivery Plan (4 PRs, with internal milestones)
 
-Each milestone is independently shippable and CI-green. Larger phases are split so
-no single PR is a big-bang merge.
+The project ships as **four PRs** (PR1–PR4). Larger PRs carry internal milestones
+(e.g. PR2a/PR2b) as ordered, independently-verifiable checkpoints within that PR —
+they keep each merge from being a big-bang, but they are stages of one PR, not extra
+PRs.
 
 ### PR1 — Foundation + engine + toolchain de-risk
 - Archive existing code to a `v1-legacy` branch; reset `master`/working branch to
