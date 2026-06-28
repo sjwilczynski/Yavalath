@@ -1,10 +1,123 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { applyMoveCommand, createMatch } from "@yavalath/match";
+import type { Match, Seat } from "@yavalath/match";
+import { useSyncExternalStore } from "react";
 import App from "./App";
+import { serializeMatch } from "../convex/matchSerialization";
+import type { RoomDto, RoomStateDto } from "../convex/matchSerialization";
+import type { OnlineBackend, RoomStateSnapshot } from "./online/useOnlineGame";
+
+class TestWorker {
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  postMessage(): void {}
+  terminate(): void {}
+}
+
+const ONLINE_ROOM = "ABC23";
+
+function onlineMatch(): Match {
+  return createMatch({
+    id: "online-1",
+    roomCode: ONLINE_ROOM,
+    seatA: "user:a",
+    seatB: "user:b",
+    now: 1,
+  });
+}
+
+function onlineRoomDto(): RoomDto {
+  const serialized = serializeMatch(onlineMatch());
+  return {
+    ...serialized,
+    seats: {
+      a: { seat: "a", player: serialized.seats.a.player, occupied: true },
+      b: { seat: "b", player: serialized.seats.b.player, occupied: true },
+    },
+  };
+}
+
+function onlineRoomStateDto(mySeat: Seat): RoomStateDto {
+  return { roomDto: onlineRoomDto(), mySeat };
+}
+
+function createOnlineBackendStub(): OnlineBackend {
+  let snapshot: RoomStateSnapshot = {
+    roomDto: null,
+    mySeat: null,
+    connectionState: "idle",
+  };
+  const listeners = new Set<() => void>();
+  const emit = (roomDto: RoomDto | null, mySeat: Seat | null) => {
+    snapshot = { roomDto, mySeat, connectionState: "connected" };
+    for (const listener of listeners) listener();
+  };
+
+  function useRoomState(): RoomStateSnapshot {
+    return useSyncExternalStore(
+      (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      () => snapshot,
+      () => snapshot,
+    );
+  }
+
+  return {
+    useRoomState,
+    createRoom: async () => {
+      emit(onlineRoomDto(), "a");
+      return { roomCode: ONLINE_ROOM, seat: "a" as Seat };
+    },
+    joinRoom: async () => {
+      emit(onlineRoomDto(), "b");
+      return { roomCode: ONLINE_ROOM, seat: "b" as Seat };
+    },
+    makeMove: async (command) => {
+      const applied = applyMoveCommand(
+        onlineMatch(),
+        {
+          seat: command.seat,
+          move: command.move,
+          expectedPly: command.expectedPly,
+        },
+        2,
+      );
+      if (!applied.ok) throw new Error(applied.error);
+      const serialized = serializeMatch(applied.value);
+      emit(
+        {
+          ...serialized,
+          seats: {
+            a: { seat: "a", player: serialized.seats.a.player, occupied: true },
+            b: { seat: "b", player: serialized.seats.b.player, occupied: true },
+          },
+        },
+        command.seat,
+      );
+      return {
+        roomDto: {
+          ...serialized,
+          seats: {
+            a: { seat: "a", player: serialized.seats.a.player, occupied: true },
+            b: { seat: "b", player: serialized.seats.b.player, occupied: true },
+          },
+        },
+        mySeat: command.seat,
+      };
+    },
+    rematch: async () => {
+      emit(onlineRoomDto(), "a");
+      return onlineRoomStateDto("a");
+    },
+  };
+}
 
 beforeEach(() => {
   localStorage.clear();
+  vi.stubGlobal("Worker", TestWorker);
 });
 
 describe("App", () => {
@@ -13,6 +126,24 @@ describe("App", () => {
     expect(
       screen.getByRole("heading", { name: /yavalath/i }),
     ).toBeInTheDocument();
+  });
+
+  it("hides online mode when the online environment is disabled", () => {
+    render(<App onlineEnabled={false} />);
+
+    expect(screen.getByRole("button", { name: /vs human/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /vs ai/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /online/i })).not.toBeInTheDocument();
+  });
+
+  it("still supports an initial AI opponent when online mode is disabled", () => {
+    render(<App onlineEnabled={false} initialOpponent="ai" />);
+
+    expect(screen.getByRole("button", { name: /vs ai/i })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByRole("group", { name: /ai difficulty/i })).toBeInTheDocument();
   });
 
   it("clicking a sequence of cells updates rendered pieces and the turn indicator", async () => {
@@ -184,5 +315,30 @@ describe("App", () => {
     expect(container2.querySelectorAll('[data-testid="hex-piece"]')).toHaveLength(5);
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
-});
 
+  it("creates an online room and plays a server-backed move when online is enabled", async () => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <App
+        onlineEnabled={true}
+        onlineBackend={createOnlineBackendStub()}
+        initialOpponent="online"
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: /online/i })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await user.click(screen.getByRole("button", { name: /create room/i }));
+
+    expect(screen.getByText(ONLINE_ROOM)).toBeInTheDocument();
+    expect(screen.getByText(/your turn/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Place stone at 0,0" }));
+
+    expect(container.querySelectorAll('[data-testid="hex-piece"]')).toHaveLength(1);
+    expect(screen.getByText(/opponent's turn/i)).toBeInTheDocument();
+  });
+});

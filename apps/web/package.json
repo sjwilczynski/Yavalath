@@ -9,9 +9,12 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@clerk/clerk-react": "^5.61.3",
     "@radix-ui/react-dialog": "^1",
     "@yavalath/ai": "workspace:*",
     "@yavalath/engine": "workspace:*",
+    "@yavalath/match": "workspace:*",
+    "convex": "^1.42.0",
     "react": "^19",
     "react-dom": "^19"
   },
@@ -23,6 +26,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^4",
+    "convex-test": "^0.0.54",
     "jsdom": "^26",
     "tailwindcss": "^4",
     "vite": "^6"

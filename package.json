@@ -2,9 +2,12 @@
   "name": "yavalath",
   "private": true,
   "type": "module",
-  "workspaces": ["packages/*", "apps/*"],
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p apps/web/convex/tsconfig.json --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
     "ci": "bun run typecheck && bun run lint && bun run test"
