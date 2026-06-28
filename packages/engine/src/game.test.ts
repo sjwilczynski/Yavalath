@@ -103,3 +103,33 @@ describe("applyMove — win (4+ in a row)", () => {
     expect(() => applyMove(next, { q: 0, r: 1 })).toThrow(/already over/i);
   });
 });
+
+describe("applyMove — loss (exactly 3 in a row)", () => {
+  it("loses by making exactly three in a row", () => {
+    // Player 0 holds (0,0),(1,0); playing (2,0) makes exactly three.
+    const state = stateWith([["0,0", 0], ["1,0", 0]], 0);
+    const next = applyMove(state, { q: 2, r: 0 });
+
+    expect(next.status.kind).toBe("loss");
+    if (next.status.kind === "loss") {
+      expect(next.status.loser).toBe(0);
+      expect(next.status.line).toHaveLength(3);
+    }
+  });
+
+  it("detects a three made by filling a gap (1 + gap + 1 -> 3)", () => {
+    // Player 1 holds (0,0),(2,0); playing (1,0) makes (0,0),(1,0),(2,0).
+    const state = stateWith([["0,0", 1], ["2,0", 1]], 1);
+    const next = applyMove(state, { q: 1, r: 0 });
+    expect(next.status.kind).toBe("loss");
+    if (next.status.kind === "loss") {
+      expect(next.status.loser).toBe(1);
+    }
+  });
+
+  it("does not lose when a third stone is non-collinear", () => {
+    const state = stateWith([["0,0", 0], ["1,0", 0]], 0);
+    const next = applyMove(state, { q: 0, r: 1 });
+    expect(next.status.kind).toBe("in_progress");
+  });
+});
