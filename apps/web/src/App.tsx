@@ -16,11 +16,13 @@ import {
 } from "./online/useOnlineGame";
 import type { OnlineBackend } from "./online/useOnlineGame";
 import RoomPanel from "./online/RoomPanel";
+import AuthStatus from "./online/AuthStatus";
 
 type Opponent = "human" | "ai" | "online";
 
 export interface AppProps {
   readonly onlineEnabled?: boolean;
+  readonly authEnabled?: boolean;
   readonly onlineBackend?: OnlineBackend;
   readonly initialOpponent?: Opponent;
   readonly initialRoomCode?: string | null;
@@ -130,12 +132,13 @@ function readRoomCodeFromUrl(): string | null {
 
 export default function App({
   onlineEnabled = detectOnlineEnabled(),
+  authEnabled = false,
   onlineBackend,
   initialOpponent = "human",
   initialRoomCode,
 }: AppProps = {}) {
   const [opponent, setOpponent] = useState<Opponent>(
-    onlineEnabled ? initialOpponent : "human",
+    !onlineEnabled && initialOpponent === "online" ? "human" : initialOpponent,
   );
   const [difficulty, setDifficulty] = useState<Difficulty>("skilled");
   const urlRoomCode = useMemo(
@@ -153,6 +156,7 @@ export default function App({
           <p className="text-cell-edge mt-2 text-lg">
             A two-player abstract strategy game
           </p>
+          {authEnabled && <AuthStatus />}
         </header>
 
         <div className="flex flex-col items-center gap-4 w-full">

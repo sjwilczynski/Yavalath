@@ -16,5 +16,13 @@ Manual setup once credentials exist:
 
 1. `export PATH="$HOME/.bun/bin:$PATH" && cd apps/web && bunx convex dev`
 2. Set the generated `VITE_CONVEX_URL` for the web app.
-3. Create a Clerk app and set `CLERK_JWT_ISSUER_DOMAIN` for Convex.
-4. Run `export PATH="$HOME/.bun/bin:$PATH" && cd apps/web && bunx convex deploy` for production.
+3. Create a Clerk app and set `VITE_CLERK_PUBLISHABLE_KEY` for the web app.
+4. Set `CLERK_JWT_ISSUER_DOMAIN` for Convex so `apps/web/convex/auth.config.ts`
+   can validate Clerk JWTs.
+5. Guest-to-signed-in association is wired through the client helper
+   `associateGuestOnSignIn(...)`, which calls the Convex `associateGuest`
+   mutation after Clerk sign-in. That mutation reassigns recent
+   `matchHistory` rows from `guest:<guestId>` to the authenticated Convex
+   token identifier. Regenerate Convex code after provisioning so the generated
+   API types include this mutation.
+6. Run `export PATH="$HOME/.bun/bin:$PATH" && cd apps/web && bunx convex deploy` for production.

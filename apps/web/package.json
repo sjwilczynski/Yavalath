@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@clerk/clerk-react": "^5.61.3",
     "@radix-ui/react-dialog": "^1",
     "@yavalath/ai": "workspace:*",
     "@yavalath/engine": "workspace:*",

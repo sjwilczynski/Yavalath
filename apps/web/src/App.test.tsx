@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { applyMoveCommand, createMatch } from "@yavalath/match";
 import type { Match, Seat } from "@yavalath/match";
 import { useSyncExternalStore } from "react";
@@ -8,6 +8,12 @@ import App from "./App";
 import { serializeMatch } from "../convex/matchSerialization";
 import type { SerializedMatch } from "../convex/matchSerialization";
 import type { OnlineBackend, RoomStateSnapshot } from "./online/useOnlineGame";
+
+class TestWorker {
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  postMessage(): void {}
+  terminate(): void {}
+}
 
 const ONLINE_ROOM = "ABC23";
 
@@ -75,6 +81,7 @@ function createOnlineBackendStub(): OnlineBackend {
 
 beforeEach(() => {
   localStorage.clear();
+  vi.stubGlobal("Worker", TestWorker);
 });
 
 describe("App", () => {
@@ -91,6 +98,16 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: /vs human/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /vs ai/i })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /online/i })).not.toBeInTheDocument();
+  });
+
+  it("still supports an initial AI opponent when online mode is disabled", () => {
+    render(<App onlineEnabled={false} initialOpponent="ai" />);
+
+    expect(screen.getByRole("button", { name: /vs ai/i })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByRole("group", { name: /ai difficulty/i })).toBeInTheDocument();
   });
 
   it("clicking a sequence of cells updates rendered pieces and the turn indicator", async () => {

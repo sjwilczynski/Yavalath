@@ -257,3 +257,23 @@ export const myHistory = query({
       .take(limit);
   },
 });
+
+export const associateGuest = mutation({
+  args: { guestId: v.string() },
+  handler: async (ctx, args): Promise<{ associated: number }> => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (identity === null) return { associated: 0 };
+
+    const guestUserId = `guest:${args.guestId.trim()}`;
+    const rows = await ctx.db
+      .query("matchHistory")
+      .withIndex("by_user", (index) => index.eq("userId", guestUserId))
+      .take(100);
+
+    for (const row of rows) {
+      await ctx.db.patch(row._id, { userId: identity.tokenIdentifier });
+    }
+
+    return { associated: rows.length };
+  },
+});
