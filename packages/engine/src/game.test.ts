@@ -133,3 +133,25 @@ describe("applyMove — loss (exactly 3 in a row)", () => {
     expect(next.status.kind).toBe("in_progress");
   });
 });
+
+describe("applyMove — draw (full board, no winner)", () => {
+  it("draws when a radius-1 board fills with no three-in-a-row", () => {
+    let game = createGame({ swapRule: false, boardRadius: 1 });
+    const moves: Array<{ q: number; r: number }> = [
+      { q: 0, r: 0 },   // P0
+      { q: 1, r: 0 },   // P1
+      { q: -1, r: 0 },  // P0
+      { q: 0, r: 1 },   // P1
+      { q: 0, r: -1 },  // P0
+      { q: 1, r: -1 },  // P1
+      { q: -1, r: 1 },  // P0
+    ];
+    for (const move of moves.slice(0, 6)) {
+      game = applyMove(game, move);
+      expect(game.status.kind).toBe("in_progress");
+    }
+    game = applyMove(game, moves[6]!);
+    expect(game.status.kind).toBe("draw");
+    expect(getLegalMoves(game)).toEqual([]);
+  });
+});
