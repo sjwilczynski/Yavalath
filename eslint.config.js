@@ -23,6 +23,21 @@ export default tseslint.config(
     },
   },
   {
+    files: ["packages/match/src/**/*.ts"],
+    ignores: ["packages/match/src/**/*.test.ts"],
+    rules: {
+      "no-restricted-globals": ["error",
+        { name: "process", message: "Match logic must stay runtime-agnostic (no Node globals)." },
+        { name: "Buffer", message: "Match logic must stay runtime-agnostic (no Node globals)." },
+        { name: "Date", message: "Match logic must be deterministic (no Date)." },
+        { name: "crypto", message: "Match logic must be deterministic (no crypto)." },
+      ],
+      "no-restricted-properties": ["error",
+        { object: "Math", property: "random", message: "Match logic must be deterministic (no Math.random)." },
+      ],
+    },
+  },
+  {
     files: ["apps/web/**/*.{ts,tsx}"],
     plugins: {
       "react-hooks": reactHooks,

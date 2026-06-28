@@ -51,6 +51,13 @@
       "name": "@yavalath/engine",
       "version": "0.0.0",
     },
+    "packages/match": {
+      "name": "@yavalath/match",
+      "version": "0.0.0",
+      "dependencies": {
+        "@yavalath/engine": "workspace:*",
+      },
+    },
   },
   "packages": {
     "@adobe/css-tools": ["@adobe/css-tools@4.5.0", "", {}, "sha512-6OzddxPio9UiWTCemp4N8cYLV2ZN1ncRnV1cVGtve7dhPOtRkleRyx32GQCYSwDYgaHU3USMm84tNsvKzRCa1Q=="],
@@ -384,6 +391,8 @@
     "@yavalath/ai": ["@yavalath/ai@workspace:packages/ai"],
 
     "@yavalath/engine": ["@yavalath/engine@workspace:packages/engine"],
+
+    "@yavalath/match": ["@yavalath/match@workspace:packages/match"],
 
     "@yavalath/web": ["@yavalath/web@workspace:apps/web"],
 
